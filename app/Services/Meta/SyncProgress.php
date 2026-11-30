@@ -21,7 +21,7 @@ class SyncProgress
         'stories' => 'Stories',
         'insights' => 'Daily insights',
         'totals' => 'Profile activity',
-        'listening' => 'Mentions, competitors and hashtags',
+        'listening' => 'Listening',
         'leads' => 'Lead form entries',
         'account' => 'Account',
         'audience' => 'Audience',

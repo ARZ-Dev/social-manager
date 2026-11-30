@@ -315,7 +315,7 @@ class MetaSyncTest extends TestCase
                 ]),
                 str_ends_with($path, '/video_insights') => $data([['name' => 'blue_reels_play_count', 'values' => [['value' => 500]]]]),
                 $path === 'p1/stories' => $data([['post_id' => 'p1_400', 'status' => 'PUBLISHED', 'creation_time' => (string) now()->subHours(3)->timestamp, 'media_type' => 'photo', 'url' => 'https://facebook.test/story']]),
-                $path === 'p1_400/insights' => $data([['name' => 'post_total_media_view_unique', 'values' => [['value' => 80]]]]),
+                $path === 'p1_400/insights' => $data([['name' => 'story_total_media_view_unique', 'values' => [['value' => 80]]], ['name' => 'pages_fb_story_replies', 'values' => [['value' => 2]]]]),
                 $path === 'p1/insights' && $metric === 'page_daily_follows_unique' => $data([['name' => 'page_daily_follows_unique', 'values' => [['value' => 3, 'end_time' => now()->startOfDay()->toIso8601String()]]]]),
                 $path === 'p1/insights' => $data([]),
                 $path === 'p1/conversations' => $data([]),
@@ -340,8 +340,12 @@ class MetaSyncTest extends TestCase
         // Video metrics are only asked for video posts.
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'p1_200/insights') && str_contains(urldecode($r->url()), 'post_video'));
 
+        // Story metrics come under Meta's story names and are kept under Instagram's.
         $this->assertSame(SocialPost::STORY, $posts['p1_400']->media_type);
         $this->assertSame(80, $posts['p1_400']->reach);
+        $this->assertSame(2, $posts['p1_400']->insights['replies']);
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'p1_400/insights') && str_contains(urldecode($r->url()), 'pages_fb_story_replies'));
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'video_insights') && str_contains(urldecode($r->url()), 'post_impressions_unique'));
         $this->assertSame(3, (int) SocialInsight::where('metric', 'page_daily_follows_unique')->sum('value'));
 
         $lead = $page->leads()->first();
@@ -373,6 +377,21 @@ class MetaSyncTest extends TestCase
         $this->assertStringContainsString("page_video_views", $error);
         $this->assertStringNotContainsString('Reels', $error);
         $this->assertStringNotContainsString('Stories', $error);
+    }
+
+    public function test_step_names_fit_the_progress_column(): void
+    {
+        // social_accounts.sync_step is 30 characters: a longer name stopped Instagram fetches.
+        foreach (\App\Services\Meta\SyncProgress::LABELS as $step => $label) {
+            $this->assertLessThanOrEqual(30, mb_strlen($label), "Step '$step' is too long");
+        }
+
+        $seen = [];
+        $this->fakeInstagram();
+        app(MetaSyncService::class)->syncAccount($this->instagram(), now()->subDays(2), onProgress: function ($percent, $step) use (&$seen) {
+            $seen[] = $step;
+        });
+        $this->assertContains('Listening', $seen);
     }
 
     public function test_lead_permissions_are_only_asked_for_when_turned_on(): void

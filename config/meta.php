@@ -53,15 +53,27 @@ return [
         // Video posts only (times in milliseconds).
         'facebook_video' => ['post_video_views', 'post_video_avg_time_watched', 'post_video_view_time'],
         // Facebook Reels, read on the reel's video (GET /{video-id}/video_insights).
-        'facebook_reel' => ['blue_reels_play_count', 'fb_reels_replay_count', 'post_impressions_unique', 'post_video_avg_time_watched', 'post_video_view_time', 'post_video_followers'],
-        // Page stories, read on the story's post.
-        'facebook_story' => ['post_total_media_view_unique', 'post_media_view'],
+        // (post_impressions_unique is refused there: "must be a valid insights metric".)
+        'facebook_reel' => ['blue_reels_play_count', 'fb_reels_replay_count', 'post_video_avg_time_watched', 'post_video_view_time', 'post_video_followers'],
+        // Page stories, read on the story's post. Meta only takes story metrics there;
+        // they are stored under Instagram's story names (see 'metric_aliases').
+        'facebook_story' => ['story_total_media_view_unique', 'story_media_view', 'pages_fb_story_replies', 'pages_fb_story_shares',
+            'story_interaction', 'pages_fb_story_thread_lightweight_reactions', 'pages_fb_story_sticker_interactions'],
         'instagram_account' => ['reach', 'follower_count'],
         // Per media product type: Meta refuses a metric the type doesn't support.
         'instagram_media' => [
             'FEED' => ['reach', 'views', 'likes', 'comments', 'saved', 'shares', 'total_interactions', 'profile_visits', 'follows'],
             'REELS' => ['reach', 'views', 'likes', 'comments', 'saved', 'shares', 'total_interactions', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time'],
             'STORY' => ['reach', 'views', 'replies', 'shares', 'total_interactions', 'follows', 'profile_visits'],
+        ],
+    ],
+
+    // Per-post metrics stored under another name, so Facebook and Instagram stories read alike.
+    'metric_aliases' => [
+        'facebook_story' => [
+            'story_total_media_view_unique' => 'reach', 'story_media_view' => 'views', 'pages_fb_story_replies' => 'replies',
+            'pages_fb_story_shares' => 'shares', 'story_interaction' => 'total_interactions',
+            'pages_fb_story_thread_lightweight_reactions' => 'reactions', 'pages_fb_story_sticker_interactions' => 'sticker_taps',
         ],
     ],
 
@@ -139,6 +151,8 @@ return [
         'profile_visits' => 'Profile visits',
         'follows' => 'New followers',
         'replies' => 'Replies',
+        'reactions' => 'Reactions',
+        'sticker_taps' => 'Sticker taps',
         'ig_reels_avg_watch_time' => 'Average watch time',
         'ig_reels_video_view_total_time' => 'Total watch time',
         'taps_forward' => 'Taps forward',

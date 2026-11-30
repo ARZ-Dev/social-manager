@@ -932,11 +932,13 @@ class MetaSyncService implements SyncsAccount
         }
         $path ??= $post->external_id . '/insights';
 
-        $collect = function (array $res) use (&$values) {
+        $aliases = config('meta.metric_aliases.' . strtok($metricSet, '.'), []);
+        $collect = function (array $res) use (&$values, $aliases) {
             foreach ($res['data'] ?? [] as $row) {
                 $value = $row['values'][0]['value'] ?? $row['total_value']['value'] ?? null;
+                $name = strtolower($row['name']);
                 // Breakdown metrics (e.g. reactions by type) come back as arrays: sum them.
-                $values[$row['name']] = is_array($value) ? array_sum($value) : $value;
+                $values[$aliases[$name] ?? $name] = is_array($value) ? array_sum($value) : $value;
             }
         };
 

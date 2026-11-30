@@ -390,4 +390,35 @@ class SocialMediaViewTest extends TestCase
         $this->assertFalse($ig->competitors()->where('username', 'newrival')->exists());
         $this->assertFalse($ig->hashtags()->where('name', 'summersale')->exists());
     }
+
+    public function test_inbox_can_show_one_account_and_accounts_are_grouped_by_platform(): void
+    {
+        ['page' => $page] = $this->seedAccounts();
+        $ig = SocialAccount::create(['company_id' => $this->company->id, 'platform' => 'instagram', 'external_id' => 'ig1', 'username' => 'acme', 'last_synced_at' => now()]);
+        $conv = SocialConversation::create(['social_account_id' => $ig->id, 'external_id' => 'c9', 'participant_name' => 'Nadine', 'last_message_at' => now()->subMinutes(20)]);
+        $conv->messages()->create(['external_id' => 'x1', 'from_page' => false, 'message' => 'Is it in stock?', 'sent_at' => now()->subMinutes(20)]);
+
+        $view = Livewire::actingAs($this->user)->test(SocialMediaView::class)
+            // Accounts listed per platform, no scrolling strip.
+            ->assertSee('Hide accounts')
+            ->assertSee('Facebook · 1')
+            ->assertSee('Instagram · 1')
+            ->assertSee('Google Ads · 1')
+            ->call('setTab', 'messages')
+            ->assertSee('Rita')->assertSee('Nadine')
+            ->assertSee('Awaiting reply · 2');
+
+        $view->call('setChatAccount', $ig->id)
+            ->assertSet('chatAccount', (string) $ig->id)
+            ->assertSee('Nadine')->assertDontSee('Rita')
+            ->assertSee('Awaiting reply · 1')
+            ->call('setChatAccount', $page->id)
+            ->assertSee('Rita')->assertDontSee('Nadine')
+            ->call('setChatAccount', '')
+            ->assertSee('Rita')->assertSee('Nadine');
+
+        // Clicking the selected account's chip shows every account again.
+        $view->call('setAccount', $ig->id)->assertSet('account', $ig->id)
+            ->call('setAccount', '')->assertSet('account', '');
+    }
 }

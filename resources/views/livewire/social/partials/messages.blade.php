@@ -8,6 +8,9 @@
         ['Answered within 1 hour', $rt['within1h'] !== null ? $rt['within1h'] . '%' : '—', 'clock', 'Share of all replies'],
     ];
     $bucketMax = max(1, max($rt['buckets']));
+    // Inbox accounts by channel, for the account picker.
+    $channel = fn ($acc) => $acc->platform === 'bsb' ? 'WhatsApp' : ($acc->platform === 'instagram' ? 'Instagram Direct' : 'Messenger');
+    $inboxGroups = $inboxAccounts->groupBy($channel);
 @endphp
 
 {{-- Response times --}}
@@ -75,10 +78,10 @@
                             @php $s = $row['summary']; @endphp
                             <tr wire:key="rt-{{ $row['account']->id }}">
                                 <td>
-                                    <span class="flex items-center gap-3">
+                                    <button type="button" wire:click="setChatAccount({{ $row['account']->id }})" class="flex items-center gap-3 text-left hover:underline" title="Show only this account's conversations">
                                         @include('livewire.social.partials.avatar', ['acc' => $row['account'], 'size' => 'sm'])
                                         <span class="font-medium text-slate-900 dark:text-white">{{ $row['account']->display_name }}</span>
-                                    </span>
+                                    </button>
                                 </td>
                                 <td class="text-right tabular-nums">{{ number_format($s['conversations']) }}</td>
                                 <td class="text-right tabular-nums">{{ $s['replyRate'] !== null ? $s['replyRate'] . '%' : '—' }}</td>
@@ -101,15 +104,35 @@
     <div class="grid md:grid-cols-[20rem_1fr] lg:grid-cols-[22rem_1fr]">
         {{-- Conversation list --}}
         <div @class(['flex flex-col border-slate-200 md:border-r dark:border-slate-800', 'hidden md:flex' => $chat])>
-            <div class="border-b border-slate-200 p-3 dark:border-slate-800">
+            <div class="space-y-2 border-b border-slate-200 p-3 dark:border-slate-800">
+                @if($inboxAccounts->count() > 1)
+                    <div class="relative">
+                        @if($inboxAccount)
+                            <span class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2">@include('livewire.social.partials.avatar', ['acc' => $inboxAccount, 'size' => 'xs'])</span>
+                        @else
+                            <x-icon name="inbox" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                        @endif
+                        <label for="inbox-account" class="sr-only">Account</label>
+                        <select id="inbox-account" wire:change="setChatAccount($event.target.value)" class="select pl-9">
+                            <option value="" @selected(!$inboxAccount)>All accounts · {{ number_format($inboxCounts->sum()) }} {{ str('conversation')->plural($inboxCounts->sum()) }}</option>
+                            @foreach($inboxGroups as $group => $list)
+                                <optgroup label="{{ $group }}">
+                                    @foreach($list as $acc)
+                                        <option value="{{ $acc->id }}" @selected($inboxAccount?->id === $acc->id)>{{ $acc->display_name }} · {{ number_format($inboxCounts[$acc->id] ?? 0) }}</option>
+                                    @endforeach
+                                </optgroup>
+                            @endforeach
+                        </select>
+                    </div>
+                @endif
                 <div class="relative">
                     <x-icon name="search" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
                     <input type="search" wire:model.live.debounce.300ms="chatSearch" class="input pl-9" placeholder="Search people or messages" aria-label="Search conversations">
                 </div>
-                <div class="segmented mt-2 w-full" role="group" aria-label="Show">
+                <div class="segmented w-full" role="group" aria-label="Show">
                     <button type="button" class="flex-1" wire:click="setChatFilter('')" aria-pressed="{{ $chatFilter === '' ? 'true' : 'false' }}">All</button>
                     <button type="button" class="flex-1" wire:click="setChatFilter('awaiting')" aria-pressed="{{ $chatFilter === 'awaiting' ? 'true' : 'false' }}">
-                        Awaiting reply{{ $rt['awaiting'] ? ' · ' . $rt['awaiting'] : '' }}
+                        Awaiting reply{{ $inboxAwaiting ? ' · ' . $inboxAwaiting : '' }}
                     </button>
                 </div>
             </div>
@@ -158,7 +181,9 @@
                     <li>
                         <x-ui.empty icon="messages" :title="trim($chatSearch) !== '' || $chatFilter ? 'No conversations match' : 'No conversations yet'" compact>
                             @if($chatFilter === 'awaiting')
-                                Nobody is waiting for a reply in the last {{ $days }} days.
+                                Nobody is waiting for a reply{{ $inboxAccount ? ' on ' . $inboxAccount->display_name : '' }} in the last {{ $days }} days.
+                            @elseif($inboxAccount && trim($chatSearch) === '')
+                                {{ $inboxAccount->display_name }} has no conversations yet.
                             @elseif(trim($chatSearch) === '')
                                 Messenger and Instagram conversations appear after you fetch data{{ $hasWhatsAppChats ? ', WhatsApp chats as soon as a message is sent or received (set them up on the BSB card in SMS & WhatsApp)' : '' }}.
                             @endif

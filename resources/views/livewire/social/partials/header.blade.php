@@ -85,94 +85,53 @@
     </div>
 
     @if($accounts->isNotEmpty())
-        {{-- Account strip: arrows, faded edges and mouse-wheel scrolling when it overflows --}}
-        <div x-data="hscroll" class="relative border-t border-slate-200 dark:border-slate-800">
-            <div x-show="canLeft" x-cloak class="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 rounded-bl-xl bg-gradient-to-r from-white via-white/80 to-transparent dark:from-slate-900 dark:via-slate-900/80"></div>
-            <div x-show="canRight" x-cloak class="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 rounded-br-xl bg-gradient-to-l from-white via-white/80 to-transparent dark:from-slate-900 dark:via-slate-900/80"></div>
-            <button type="button" x-show="canLeft" x-cloak x-on:click="by(-1)" aria-label="Scroll accounts left"
-                class="absolute left-2 top-1/2 z-20 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white">
-                <x-icon name="chevron-left" class="size-4" />
-            </button>
-            <button type="button" x-show="canRight" x-cloak x-on:click="by(1)" aria-label="Scroll accounts right"
-                class="absolute right-2 top-1/2 z-20 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white">
-                <x-icon name="chevron-right" class="size-4" />
-            </button>
-
-        <div x-ref="track" x-on:scroll.passive="update()" x-on:wheel="wheel($event)"
-            class="flex gap-2 overflow-x-auto px-5 py-3 scrollbar-none" role="group" aria-label="Show data for">
-            <button type="button" wire:click="setAccount('')" aria-pressed="{{ $account ? 'false' : 'true' }}"
-                @class([
-                    'flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm font-medium transition-colors',
-                    'border-brand-500 bg-brand-50 text-brand-800 dark:border-brand-400 dark:bg-brand-500/10 dark:text-brand-200' => !$account,
-                    'border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800' => $account,
-                ])>
-                <span class="flex size-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"><x-icon name="layout-grid" class="size-4" /></span>
-                All accounts
-            </button>
-
-            @php
-                $prevPlatform = null;
-                $platformCounts = $accounts->countBy('platform');
-                $groupNames = ['facebook' => 'Facebook', 'instagram' => 'Instagram', 'ads' => 'Meta ads', 'google_ads' => 'Google Ads', 'bsb' => 'BSB'];
-            @endphp
-            @foreach($accounts as $acc)
-                {{-- Group label before the first account of each platform --}}
-                @if($acc->platform !== $prevPlatform)
-                    <span wire:key="group-{{ $acc->platform }}" @class([
-                        'flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500',
-                        'ml-2 border-l border-slate-200 pl-4 dark:border-slate-700' => $prevPlatform !== null,
-                        'ml-2' => $prevPlatform === null,
+        {{-- Accounts, one row per platform (wrapping, no sideways scrolling). Hidden or shown, remembered in the browser. --}}
+        @php
+            $groups = $accounts->groupBy('platform');
+            $groupNames = ['facebook' => 'Facebook', 'instagram' => 'Instagram', 'ads' => 'Meta ads', 'google_ads' => 'Google Ads', 'bsb' => 'BSB'];
+        @endphp
+        <div x-data="{ open: $persist(true).as('social-accounts-open') }" class="border-t border-slate-200 dark:border-slate-800">
+            <div class="flex flex-wrap items-center gap-2 px-5 py-3">
+                <button type="button" wire:click="setAccount('')" aria-pressed="{{ $account ? 'false' : 'true' }}"
+                    @class([
+                        'flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm font-medium transition-colors',
+                        'border-brand-500 bg-brand-50 text-brand-800 dark:border-brand-400 dark:bg-brand-500/10 dark:text-brand-200' => !$account,
+                        'border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800' => $account,
                     ])>
-                        <x-icon :name="$platforms[$acc->platform]['icon']" class="size-3.5" />
-                        {{ $groupNames[$acc->platform] }} · {{ $platformCounts[$acc->platform] }}
-                    </span>
-                    @php $prevPlatform = $acc->platform; @endphp
+                    <span class="flex size-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"><x-icon name="layout-grid" class="size-4" /></span>
+                    All accounts
+                </button>
+                {{-- With the list hidden, the account shown stays in sight --}}
+                @if($selectedAccount)
+                    <div x-show="!open" x-cloak class="flex min-w-0 items-center gap-2">
+                        <x-icon name="chevron-right" class="size-4 shrink-0 text-slate-300 dark:text-slate-600" />
+                        @include('livewire.social.partials.account-chip', ['acc' => $selectedAccount])
+                    </div>
                 @endif
-                @php $active = (int) $account === $acc->id; @endphp
-                <div wire:key="chip-{{ $acc->id }}" @class([
-                    'flex shrink-0 items-center rounded-full border pr-1 transition-colors',
-                    'border-brand-500 bg-brand-50 dark:border-brand-400 dark:bg-brand-500/10' => $active,
-                    'border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800' => !$active,
-                ])>
-                    <button type="button" wire:click="setAccount({{ $acc->id }})" aria-pressed="{{ $active ? 'true' : 'false' }}" class="flex items-center gap-2 rounded-full py-1 pl-1 pr-1.5 text-left">
-                        @include('livewire.social.partials.avatar', ['acc' => $acc, 'size' => 'sm'])
-                        <span class="leading-tight">
-                            <span class="block max-w-[11rem] truncate text-sm font-medium text-slate-900 dark:text-white">{{ $acc->display_name }}</span>
-                            <span class="block text-[11px] text-slate-500 dark:text-slate-400">
-                                @if(isset($acc->meta['followers']))
-                                    {{ $fmt($acc->meta['followers']) }} followers
-                                @elseif($acc->platform === 'ads')
-                                    Meta ads{{ isset($acc->meta['currency']) ? ' · ' . $acc->meta['currency'] : '' }}
-                                @elseif($acc->platform === 'google_ads')
-                                    {{ \App\Services\GoogleAds\GoogleAdsClient::formatCustomerId($acc->external_id) }}{{ isset($acc->meta['currency']) ? ' · ' . $acc->meta['currency'] : '' }}
-                                @elseif($acc->platform === 'bsb' && isset($acc->meta['sms_balance']))
-                                    SMS {{ $fmt($acc->meta['sms_balance']) }} · WA {{ $fmt($acc->meta['wp_balance'] ?? 0) }}
-                                @else
-                                    {{ $platforms[$acc->platform]['label'] }}
-                                @endif
-                            </span>
-                        </span>
-                        @if($acc->platform === 'ads' && $acc->token_expires_at?->isPast())
-                            <x-icon name="clock-exclamation" class="size-4 text-red-500" aria-label="Access expired" />
-                        @elseif($acc->last_sync_error)
-                            <x-icon name="alert-triangle" class="size-4 text-amber-500" aria-label="Last fetch had warnings" />
-                        @endif
-                    </button>
-                    @can('social-disconnect')
-                        <button type="button" class="flex size-7 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10 dark:hover:text-red-400"
-                            title="Disconnect" aria-label="Disconnect {{ $acc->display_name }}"
-                            x-on:click="$dispatch('confirm', {
-                                title: @js('Disconnect ' . $acc->display_name . '?'),
-                                text: @js($acc->platform === 'facebook' ? 'Its linked Instagram account and all fetched data are removed too.' : 'All data fetched for it is removed.'),
-                                confirm: 'Disconnect',
-                                onConfirm: () => $wire.disconnect({{ $acc->id }})
-                            })">
-                            <x-icon name="unlink" class="size-3.5" />
-                        </button>
-                    @endcan
+                <button type="button" x-on:click="open = !open" :aria-expanded="open" aria-controls="account-groups"
+                    class="ml-auto flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200">
+                    <span x-text="open ? 'Hide accounts' : 'Show all {{ $accounts->count() }} accounts'">Hide accounts</span>
+                    <span class="transition-transform" :class="open && 'rotate-180'"><x-icon name="chevron-down" class="size-4" /></span>
+                </button>
+            </div>
+
+            <div id="account-groups" x-show="open" x-collapse role="group" aria-label="Show data for">
+                <div class="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                    @foreach($groups as $platform => $list)
+                        <div class="flex flex-col gap-2 px-5 py-2.5 sm:flex-row sm:items-start sm:gap-4" wire:key="group-{{ $platform }}">
+                            <p class="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 sm:w-32 sm:pt-3 dark:text-slate-500">
+                                <x-icon :name="$platforms[$platform]['icon']" class="size-3.5" />
+                                {{ $groupNames[$platform] ?? $platform }} · {{ $list->count() }}
+                            </p>
+                            <div class="flex min-w-0 flex-1 flex-wrap gap-2">
+                                @foreach($list as $acc)
+                                    @include('livewire.social.partials.account-chip', ['acc' => $acc])
+                                @endforeach
+                            </div>
+                        </div>
+                    @endforeach
                 </div>
-            @endforeach
-        </div>
+            </div>
         </div>
     @endif
 </div>

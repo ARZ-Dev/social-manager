@@ -13,15 +13,18 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Pulls a Google Ads account's results for the fetch period:
- * - campaigns with their performance, engagement and conversions (social_ads),
+ * - campaigns with their budget, bidding, performance, engagement and conversions (social_ads),
+ *   plus search impression share, video quartiles and calls (social_ads.stats),
  * - the account's results day by day (social_ad_daily_stats),
- * - each campaign's results by age, gender, country, device and network (social_ad_breakdowns).
+ * - each campaign's results by age, gender, country, region, city, device, network,
+ *   hour, day of week, ad group, ad, keyword, search term, conversion action,
+ *   landing page and day (social_ad_breakdowns).
  * Each section is independent: a refused query is a warning and the rest continues.
  */
 class GoogleAdsSyncService extends BaseSyncService
 {
     /** Steps with their rough share of the time. */
-    protected const STEPS = ['profile' => 5, 'campaigns' => 25, 'daily' => 20, 'audience' => 50];
+    protected const STEPS = ['profile' => 4, 'campaigns' => 18, 'details' => 8, 'daily' => 12, 'audience' => 58];
 
     /** Metrics every report supports. */
     protected const CORE_METRICS = ['metrics.cost_micros', 'metrics.impressions', 'metrics.clicks', 'metrics.conversions', 'metrics.conversions_value'];
@@ -30,7 +33,16 @@ class GoogleAdsSyncService extends BaseSyncService
     protected const ENGAGEMENT_METRICS = ['metrics.interactions', 'metrics.engagements', 'metrics.video_trueview_views'];
 
     /** Metrics of the audience splits. */
-    protected const BREAKDOWN_METRICS = 'metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions';
+    protected const BREAKDOWN_METRICS = 'metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value';
+
+    /** Campaign fields for budget and bidding: dropped (with a warning) if Google refuses them. */
+    protected const BUDGET_FIELDS = 'campaign.end_date_time, campaign.bidding_strategy_type, campaign_budget.amount_micros, campaign_budget.period, campaign_budget.total_amount_micros';
+
+    /** Splits read per campaign but not offered in the split menu: results per day. */
+    protected const HIDDEN_BREAKDOWNS = ['date'];
+
+    /** Search terms kept per fetch, most impressions first. */
+    protected const SEARCH_TERM_LIMIT = 2000;
 
     protected GoogleAdsClient $google;
 
@@ -38,6 +50,9 @@ class GoogleAdsSyncService extends BaseSyncService
 
     /** Country code per geo target constant ID, shared by every account of a run. */
     protected static array $countryCodes = [];
+
+    /** Region / city name per geo target constant ID, shared by every account of a run. */
+    protected static array $geoNames = [];
 
     protected function apiException(): string
     {
@@ -67,13 +82,16 @@ class GoogleAdsSyncService extends BaseSyncService
             $counts['campaigns'] = $this->syncCampaigns();
         });
 
+        $this->progress->start('details');
+        $this->syncCampaignDetails();
+
         $this->progress->start('daily');
         $this->attempt('daily results', function () use (&$counts) {
             $counts['days'] = $this->syncDaily();
         });
 
         $this->progress->start('audience');
-        $names = array_keys(config('google_ads.breakdowns'));
+        $names = array_merge(array_keys(config('google_ads.breakdowns')), self::HIDDEN_BREAKDOWNS);
         foreach ($names as $i => $name) {
             $this->attempt("results by $name", function () use ($name, &$counts) {
                 $counts['ad breakdown rows'] += $this->syncBreakdown($name);
@@ -107,22 +125,40 @@ class GoogleAdsSyncService extends BaseSyncService
      */
     protected function syncCampaigns(): int
     {
-        $fields = 'campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date_time';
+        $base = 'campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date_time';
+
+        // Budget and bidding come with the campaign list; without them if Google refuses.
+        $fields = "$base, " . self::BUDGET_FIELDS;
+        try {
+            $listed = $this->rows("SELECT $fields FROM campaign WHERE campaign.status != 'REMOVED'");
+        } catch (GoogleAdsException $e) {
+            $fields = $base;
+            $listed = $this->rows("SELECT $fields FROM campaign WHERE campaign.status != 'REMOVED'");
+            $this->warn('campaign budgets and bidding', $e);
+        }
 
         $campaigns = [];
-        foreach ($this->rows("SELECT $fields FROM campaign WHERE campaign.status != 'REMOVED'") as $row) {
-            $campaigns[(string) $row['campaign']['id']] = ['attrs' => $row['campaign'], 'metrics' => []];
+        foreach ($listed as $row) {
+            $campaigns[(string) $row['campaign']['id']] = ['attrs' => $row['campaign'], 'budget' => $row['campaignBudget'] ?? [], 'metrics' => []];
         }
         $this->checkStop();
 
         foreach ($this->withMetrics("SELECT $fields, {metrics} FROM campaign WHERE {range}", 'campaign results') as $row) {
-            $campaigns[(string) $row['campaign']['id']] = ['attrs' => $row['campaign'], 'metrics' => $row['metrics'] ?? []];
+            $id = (string) $row['campaign']['id'];
+            $campaigns[$id] = [
+                'attrs' => $row['campaign'] + ($campaigns[$id]['attrs'] ?? []),
+                'budget' => ($row['campaignBudget'] ?? []) ?: ($campaigns[$id]['budget'] ?? []),
+                'metrics' => $row['metrics'] ?? [],
+            ];
         }
 
         $tz = $this->account->meta['time_zone'] ?? null;
         $done = 0;
-        foreach ($campaigns as $id => ['attrs' => $a, 'metrics' => $m]) {
+        foreach ($campaigns as $id => ['attrs' => $a, 'budget' => $b, 'metrics' => $m]) {
             $this->checkStop();
+            // A daily budget, or a total one for a custom period.
+            $daily = ($b['period'] ?? 'DAILY') !== 'CUSTOM_PERIOD';
+            $micros = $daily ? ($b['amountMicros'] ?? null) : ($b['totalAmountMicros'] ?? $b['amountMicros'] ?? null);
             SocialAd::updateOrCreate(
                 ['social_account_id' => $this->account->id, 'external_id' => $id],
                 [
@@ -134,6 +170,13 @@ class GoogleAdsSyncService extends BaseSyncService
                     'started_at' => !empty($a['startDateTime'])
                         ? Carbon::parse($a['startDateTime'], $tz)->setTimezone(config('app.timezone'))
                         : null,
+                    // Google's "no end date" is 2037-12-30.
+                    'ended_at' => !empty($a['endDateTime']) && !str_starts_with($a['endDateTime'], '2037')
+                        ? Carbon::parse($a['endDateTime'], $tz)->setTimezone(config('app.timezone'))
+                        : null,
+                    'budget' => $micros !== null ? round(((int) $micros) / 1_000_000, 2) : null,
+                    'budget_period' => $micros !== null ? ($daily ? 'daily' : 'lifetime') : null,
+                    'bid_strategy' => $a['biddingStrategyType'] ?? null, // MAXIMIZE_CONVERSIONS, TARGET_CPA...
                 ] + $this->metricValues($m)
             );
             $this->progress->count(++$done, count($campaigns));
@@ -144,6 +187,84 @@ class GoogleAdsSyncService extends BaseSyncService
             ->delete();
 
         return count($campaigns);
+    }
+
+    /**
+     * Per campaign: search impression share (how often the ads showed, and why
+     * not), video quartiles, and calls from ads. Kept in social_ads.stats; each
+     * report is independent and a refusal is a warning.
+     */
+    protected function syncCampaignDetails(): void
+    {
+        $range = $this->range();
+        $stats = [];
+        $add = function (string $id, array $values) use (&$stats) {
+            $stats[$id] = array_merge($stats[$id] ?? [], array_filter($values, fn ($v) => $v !== null));
+        };
+        $ratio = fn ($v) => $v === null ? null : round((float) $v * 100, 2);
+
+        $this->attempt('search impression share', function () use ($range, $add, $ratio) {
+            $rows = $this->rows('SELECT campaign.id, metrics.search_impression_share, metrics.search_budget_lost_impression_share, '
+                . 'metrics.search_rank_lost_impression_share, metrics.search_top_impression_share, metrics.search_absolute_top_impression_share '
+                . "FROM campaign WHERE $range AND campaign.advertising_channel_type = 'SEARCH'");
+            foreach ($rows as $r) {
+                $m = $r['metrics'] ?? [];
+                $add((string) $r['campaign']['id'], [
+                    'impression_share' => $ratio($m['searchImpressionShare'] ?? null),
+                    'lost_to_budget' => $ratio($m['searchBudgetLostImpressionShare'] ?? null),
+                    'lost_to_rank' => $ratio($m['searchRankLostImpressionShare'] ?? null),
+                    'top_share' => $ratio($m['searchTopImpressionShare'] ?? null),
+                    'absolute_top_share' => $ratio($m['searchAbsoluteTopImpressionShare'] ?? null),
+                ]);
+            }
+        });
+        $this->progress->at(0.3);
+
+        $this->attempt('video watched', function () use ($range, $add, $ratio) {
+            $rows = $this->rows('SELECT campaign.id, metrics.video_quartile_p25_rate, metrics.video_quartile_p50_rate, '
+                . "metrics.video_quartile_p75_rate, metrics.video_quartile_p100_rate FROM campaign WHERE $range");
+            foreach ($rows as $r) {
+                $m = $r['metrics'] ?? [];
+                if (!array_filter([$m['videoQuartileP25Rate'] ?? null, $m['videoQuartileP100Rate'] ?? null])) {
+                    continue;
+                }
+                $add((string) $r['campaign']['id'], [
+                    'video_p25' => $ratio($m['videoQuartileP25Rate'] ?? null),
+                    'video_p50' => $ratio($m['videoQuartileP50Rate'] ?? null),
+                    'video_p75' => $ratio($m['videoQuartileP75Rate'] ?? null),
+                    'video_p100' => $ratio($m['videoQuartileP100Rate'] ?? null),
+                ]);
+            }
+        });
+        $this->progress->at(0.6);
+
+        $this->attempt('calls from ads', function () use ($range, $add) {
+            foreach ($this->rows("SELECT campaign.id, metrics.phone_calls, metrics.phone_impressions FROM campaign WHERE $range") as $r) {
+                if (!empty($r['metrics']['phoneCalls'])) {
+                    $add((string) $r['campaign']['id'], ['calls' => (int) $r['metrics']['phoneCalls'], 'call_impressions' => (int) ($r['metrics']['phoneImpressions'] ?? 0)]);
+                }
+            }
+
+            // Each call's outcome and length (call reporting must be on in Google Ads).
+            $from = $this->since->format('Y-m-d 00:00:00');
+            $calls = $this->rows('SELECT campaign.id, call_view.call_status, call_view.call_duration_seconds FROM call_view '
+                . "WHERE call_view.start_call_date_time >= '$from'");
+            foreach (collect($calls)->groupBy(fn ($c) => (string) ($c['campaign']['id'] ?? '')) as $id => $list) {
+                if ($id === '') {
+                    continue;
+                }
+                $answered = $list->filter(fn ($c) => ($c['callView']['callStatus'] ?? '') === 'RECEIVED');
+                $add((string) $id, [
+                    'calls_answered' => $answered->count(),
+                    'calls_missed' => $list->filter(fn ($c) => ($c['callView']['callStatus'] ?? '') === 'MISSED')->count(),
+                    'call_avg_seconds' => $answered->isEmpty() ? null : (int) round($answered->avg(fn ($c) => (int) ($c['callView']['callDurationSeconds'] ?? 0))),
+                ]);
+            }
+        });
+
+        foreach (SocialAd::where('social_account_id', $this->account->id)->get() as $ad) {
+            $ad->update(['stats' => ($stats[$ad->external_id] ?? []) ?: null]);
+        }
     }
 
     /** The account's results per day. */
@@ -174,6 +295,7 @@ class GoogleAdsSyncService extends BaseSyncService
     {
         $range = $this->range();
         $metrics = self::BREAKDOWN_METRICS;
+        $limit = self::SEARCH_TERM_LIMIT;
 
         [$query, $segmentOf] = match ($name) {
             'age' => [
@@ -200,6 +322,64 @@ class GoogleAdsSyncService extends BaseSyncService
                 "SELECT campaign.id, segments.ad_network_type, $metrics FROM campaign WHERE $range",
                 fn ($r) => strtolower($r['segments']['adNetworkType'] ?? 'unknown'),
             ],
+            'region' => [
+                "SELECT campaign.id, segments.geo_target_region, $metrics FROM user_location_view WHERE $range",
+                fn ($r) => $this->geoId($r['segments']['geoTargetRegion'] ?? null),
+            ],
+            'city' => [
+                "SELECT campaign.id, segments.geo_target_city, $metrics FROM user_location_view WHERE $range",
+                fn ($r) => $this->geoId($r['segments']['geoTargetCity'] ?? null),
+            ],
+            'hour' => [
+                "SELECT campaign.id, segments.hour, $metrics FROM campaign WHERE $range",
+                fn ($r) => isset($r['segments']['hour']) ? (string) (int) $r['segments']['hour'] : 'unknown',
+            ],
+            'day_of_week' => [
+                "SELECT campaign.id, segments.day_of_week, $metrics FROM campaign WHERE $range",
+                fn ($r) => strtolower($r['segments']['dayOfWeek'] ?? 'unknown'),
+            ],
+            'date' => [
+                "SELECT campaign.id, segments.date, $metrics FROM campaign WHERE $range",
+                fn ($r) => $r['segments']['date'] ?? 'unknown',
+            ],
+            // Named items keep their ID after a "|" so two with the same name stay apart.
+            'ad_group' => [
+                "SELECT campaign.id, ad_group.id, ad_group.name, $metrics FROM ad_group WHERE $range",
+                fn ($r) => ($r['adGroup']['name'] ?? 'Ad group') . '|' . ($r['adGroup']['id'] ?? ''),
+            ],
+            'ad' => [
+                "SELECT campaign.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, "
+                    . "ad_group_ad.ad.responsive_search_ad.headlines, $metrics FROM ad_group_ad WHERE $range",
+                fn ($r) => $this->adLabel($r) . '|' . ($r['adGroupAd']['ad']['id'] ?? ''),
+            ],
+            'keyword' => [
+                "SELECT campaign.id, ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, "
+                    . "ad_group_criterion.quality_info.quality_score, $metrics FROM keyword_view WHERE $range",
+                fn ($r) => ($r['adGroupCriterion']['keyword']['text'] ?? '?') . '|' . ($r['adGroupCriterion']['criterionId'] ?? ''),
+            ],
+            'search_term' => [
+                "SELECT campaign.id, search_term_view.search_term, $metrics FROM search_term_view WHERE $range ORDER BY metrics.impressions DESC LIMIT $limit",
+                fn ($r) => $r['searchTermView']['searchTerm'] ?? 'unknown',
+            ],
+            // Conversions by action can't be read with cost: cost stays 0.
+            'conversion_action' => [
+                "SELECT campaign.id, segments.conversion_action_name, segments.conversion_action_category, metrics.conversions, metrics.conversions_value FROM campaign WHERE $range",
+                fn ($r) => $r['segments']['conversionActionName'] ?? 'unknown',
+            ],
+            'landing_page' => [
+                "SELECT campaign.id, landing_page_view.unexpanded_final_url, $metrics FROM landing_page_view WHERE $range",
+                fn ($r) => $r['landingPageView']['unexpandedFinalUrl'] ?? 'unknown',
+            ],
+        };
+
+        $extraOf = match ($name) {
+            'keyword' => fn ($r) => array_filter([
+                'match_type' => $r['adGroupCriterion']['keyword']['matchType'] ?? null,
+                'quality_score' => $r['adGroupCriterion']['qualityInfo']['qualityScore'] ?? null,
+            ]),
+            'ad' => fn ($r) => array_filter(['type' => $r['adGroupAd']['ad']['type'] ?? null, 'ad_group' => $r['adGroup']['name'] ?? null]),
+            'conversion_action' => fn ($r) => array_filter(['category' => $r['segments']['conversionActionCategory'] ?? null]),
+            default => null,
         };
 
         $rows = $this->rows($query);
@@ -208,6 +388,12 @@ class GoogleAdsSyncService extends BaseSyncService
             // Google answers with geo target IDs: turn them into country codes.
             $codes = $this->countryCodes(array_map(fn ($r) => (int) ($r['userLocationView']['countryCriterionId'] ?? 0), $rows));
             $segmentOf = fn ($r) => $codes[(int) ($r['userLocationView']['countryCriterionId'] ?? 0)] ?? 'unknown';
+        }
+        if (in_array($name, ['region', 'city'], true)) {
+            // ...and region / city IDs into names.
+            $idOf = $segmentOf;
+            $names = $this->geoNames(array_map(fn ($r) => (int) $idOf($r), $rows));
+            $segmentOf = fn ($r) => $names[(int) $idOf($r)] ?? 'unknown';
         }
 
         $now = now();
@@ -220,6 +406,7 @@ class GoogleAdsSyncService extends BaseSyncService
             }
             $m = $this->metricValues($r['metrics'] ?? []);
             $key = "$campaignId|$segment";
+            $extra = array_merge(json_decode($records[$key]['extra'] ?? '[]', true) ?: [], $extraOf ? $extraOf($r) : []);
             $records[$key] = [
                 'social_account_id' => $this->account->id,
                 'ad_external_id' => $campaignId,
@@ -230,6 +417,8 @@ class GoogleAdsSyncService extends BaseSyncService
                 'reach' => 0,
                 'clicks' => ($records[$key]['clicks'] ?? 0) + $m['clicks'],
                 'conversions' => ($records[$key]['conversions'] ?? 0) + $m['conversions'],
+                'conversion_value' => ($records[$key]['conversion_value'] ?? 0) + $m['conversion_value'],
+                'extra' => $extra ? json_encode($extra) : null,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
@@ -247,6 +436,7 @@ class GoogleAdsSyncService extends BaseSyncService
                         'impressions' => DB::raw('`impressions` + VALUES(`impressions`)'),
                         'clicks' => DB::raw('`clicks` + VALUES(`clicks`)'),
                         'conversions' => DB::raw('`conversions` + VALUES(`conversions`)'),
+                        'conversion_value' => DB::raw('`conversion_value` + VALUES(`conversion_value`)'),
                         'updated_at',
                     ]
                 );
@@ -310,6 +500,21 @@ class GoogleAdsSyncService extends BaseSyncService
         ];
     }
 
+    /** "geoTargetConstants/1012873" → "1012873". */
+    protected function geoId(?string $resource): string
+    {
+        return $resource && preg_match('#(\d+)$#', $resource, $m) ? $m[1] : '0';
+    }
+
+    /** An ad's name, else its first headline, else its type ("Responsive search ad"). */
+    protected function adLabel(array $r): string
+    {
+        $ad = $r['adGroupAd']['ad'] ?? [];
+        $headline = $ad['responsiveSearchAd']['headlines'][0]['text'] ?? null;
+
+        return ($ad['name'] ?? '') ?: ($headline ?: \Illuminate\Support\Str::headline(strtolower($ad['type'] ?? 'ad')));
+    }
+
     /** AGE_RANGE_25_34 → "25-34", AGE_RANGE_65_UP → "65+". */
     protected function ageSegment(?string $type): string
     {
@@ -343,5 +548,30 @@ class GoogleAdsSyncService extends BaseSyncService
         }
 
         return array_intersect_key(self::$countryCodes, array_flip($ids));
+    }
+
+    /**
+     * Readable name of each region / city geo target ("Beirut, Beirut Governorate, Lebanon").
+     *
+     * @param int[] $ids
+     * @return array<int, string>
+     */
+    protected function geoNames(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter($ids)));
+        $missing = array_values(array_diff($ids, array_keys(self::$geoNames)));
+
+        foreach (array_chunk($missing, 200) as $chunk) {
+            $rows = $this->rows('SELECT geo_target_constant.id, geo_target_constant.name, geo_target_constant.canonical_name FROM geo_target_constant '
+                . 'WHERE geo_target_constant.id IN (' . implode(',', $chunk) . ')');
+            foreach ($rows as $r) {
+                $geo = $r['geoTargetConstant'] ?? [];
+                if (isset($geo['id'])) {
+                    self::$geoNames[(int) $geo['id']] = str_replace(',', ', ', $geo['canonicalName'] ?? $geo['name'] ?? 'unknown');
+                }
+            }
+        }
+
+        return array_intersect_key(self::$geoNames, array_flip($ids));
     }
 }

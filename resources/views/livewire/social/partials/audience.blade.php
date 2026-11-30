@@ -1,5 +1,4 @@
 @php
-    $igAudiences = ['follower_demographics' => 'Followers', 'engaged_audience_demographics' => 'Engaged audience'];
     $label = fn ($dim, $seg) => \App\Models\Social\SocialDemographic::label($dim, $seg);
     $genderColors = ['Women' => 'bg-[#E1306C]', 'Men' => 'bg-brand-500', 'Unknown' => 'bg-slate-300 dark:bg-slate-600'];
 @endphp
@@ -14,6 +13,8 @@
         </div>
         @if($audienceMetric === 'engaged_audience_demographics')
             <span class="text-xs text-slate-400">People who liked, commented, saved or shared this month</span>
+        @elseif($audienceMetric === 'reached_audience_demographics')
+            <span class="text-xs text-slate-400">People who saw the account's content this month</span>
         @endif
     </div>
 @endif
@@ -31,7 +32,7 @@
                     <div>
                         <h2 class="card-title">{{ $acc->display_name }}</h2>
                         <p class="text-xs text-slate-500 dark:text-slate-400">
-                            {{ $acc->platform === 'facebook' ? 'Followers by location' : $igAudiences[$audienceMetric] }}
+                            {{ $acc->platform === 'facebook' ? 'Followers by location' : ($igAudiences[$audienceMetric] ?? 'Followers') }}
                             @if($asOf) · as of {{ \Illuminate\Support\Carbon::parse($asOf)->format('j M Y') }} @endif
                         </p>
                     </div>
@@ -46,6 +47,7 @@
                         It appears after the next fetch.
                     @endif
                 </x-ui.empty>
+                @include('livewire.social.partials.online-followers')
             @else
                 <div @class([
                     'grid gap-8 p-5 md:grid-cols-2',
@@ -99,6 +101,7 @@
                         </div>
                     @endforeach
                 </div>
+                @include('livewire.social.partials.online-followers')
                 <p class="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     @if($acc->platform === 'facebook')
                         Meta no longer shares the age and gender of Facebook Page followers.

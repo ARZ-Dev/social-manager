@@ -45,8 +45,28 @@ class MetaClient
             'redirect_uri' => $redirectUri,
             'state' => $state,
             'response_type' => 'code',
-            'scope' => implode(',', config('meta.scopes')),
+            'scope' => implode(',', self::scopes()),
         ]);
+    }
+
+    /** Permissions asked for when connecting: the read-only set, plus lead access when turned on. */
+    public static function scopes(): array
+    {
+        return array_values(array_unique(array_merge(
+            config('meta.scopes'),
+            config('meta.leads') ? config('meta.lead_scopes') : []
+        )));
+    }
+
+    /** A Meta amount in the currency's smallest unit (e.g. cents) as a normal amount. */
+    public static function money($minor, ?string $currency): ?float
+    {
+        if ($minor === null || $minor === '') {
+            return null;
+        }
+        $zeroDecimal = in_array(strtoupper((string) $currency), config('meta.zero_decimal_currencies', []), true);
+
+        return round((float) $minor / ($zeroDecimal ? 1 : 100), 2);
     }
 
     /**

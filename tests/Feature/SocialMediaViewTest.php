@@ -9,8 +9,15 @@ use App\Models\Social\SocialAccount;
 use App\Models\Social\SocialAd;
 use App\Models\Social\SocialAdBreakdown;
 use App\Models\Social\SocialAdDailyStat;
+use App\Models\Social\SocialBalance;
 use App\Models\Social\SocialBulkMessage;
 use App\Models\Social\SocialConversation;
+use App\Models\Social\SocialDemographic;
+use App\Models\Social\SocialHashtag;
+use App\Models\Social\SocialInsight;
+use App\Models\Social\SocialLead;
+use App\Models\Social\SocialMention;
+use App\Models\Social\SocialPost;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -233,5 +240,154 @@ class SocialMediaViewTest extends TestCase
         $this->assertStringNotContainsString('key-1', $account->external_id);
         $this->assertEquals(99, $account->meta['sms_balance']);
         Bus::assertDispatchedAfterResponse(SyncSocialAccounts::class, fn ($job) => $job->accountIds === [$account->id]);
+    }
+
+    /** Instagram, Facebook, a Meta ad account, Google and BSB with the newer analytics. */
+    protected function seedNewAnalytics(): array
+    {
+        ['page' => $page, 'google' => $google, 'bsb' => $bsb] = $this->seedAccounts();
+        $ig = SocialAccount::create(['company_id' => $this->company->id, 'platform' => 'instagram', 'external_id' => 'ig1', 'username' => 'acme',
+            'access_token' => 'tok', 'meta' => ['followers' => 500, 'media_count' => 80], 'last_synced_at' => now()]);
+
+        SocialPost::create(['social_account_id' => $ig->id, 'external_id' => 'm1', 'media_type' => 'FEED', 'message' => 'Feed post here', 'posted_at' => now()->subDays(2), 'like_count' => 40]);
+        SocialPost::create(['social_account_id' => $ig->id, 'external_id' => 'm2', 'media_type' => 'REELS', 'is_shared_to_feed' => false, 'message' => 'Trial reel here',
+            'posted_at' => now()->subDays(3), 'insights' => ['reach' => 900, 'ig_reels_avg_watch_time' => 65000]]);
+        SocialPost::create(['social_account_id' => $ig->id, 'external_id' => 's1', 'media_type' => 'STORY', 'message' => 'Story here',
+            'posted_at' => now()->subHours(3), 'insights' => ['reach' => 50, 'replies' => 3, 'taps_forward' => 20]]);
+
+        $day = now()->subDay()->toDateString();
+        foreach (['profile_views' => 10, 'follows_and_unfollows.follower' => 4, 'follows_and_unfollows.non_follower' => 1, 'reach.follower' => 30,
+            'reach.non_follower' => 70, 'profile_links_taps' => 3, 'profile_links_taps.call' => 2, 'profile_links_taps.direction' => 1] as $metric => $value) {
+            SocialInsight::create(['social_account_id' => $ig->id, 'metric' => $metric, 'date' => $day, 'value' => $value]);
+        }
+        SocialInsight::create(['social_account_id' => $page->id, 'metric' => 'page_video_view_time', 'date' => $day, 'value' => 180000]);
+        foreach ([9 => 40, 20 => 70, 3 => 5] as $hour => $n) {
+            SocialDemographic::create(['social_account_id' => $ig->id, 'metric' => 'online_followers', 'dimension' => 'hour', 'segment' => (string) $hour, 'value' => $n]);
+        }
+
+        SocialMention::create(['social_account_id' => $ig->id, 'external_id' => 't1', 'kind' => 'tag', 'username' => 'happyfan', 'caption' => 'Love it', 'posted_at' => now()->subDay()]);
+        $ig->competitors()->create(['username' => 'rival', 'name' => 'Rival Shop', 'followers' => 1200, 'media_count' => 300, 'fetched_at' => now(),
+            'stats' => ['posts_30d' => 9, 'avg_likes' => 75, 'avg_comments' => 7, 'top' => [['caption' => 'Rival big sale', 'likes' => 100, 'comments' => 10, 'permalink' => 'https://instagram.test/p/r1', 'image' => null]]]]);
+        $tag = $ig->hashtags()->create(['name' => 'summer', 'external_id' => 'h1', 'fetched_at' => now()]);
+        $tag->posts()->create(['external_id' => 'hp1', 'is_top' => true, 'caption' => 'Summer top post', 'like_count' => 900, 'posted_at' => now()->subDays(2)]);
+
+        SocialLead::create(['social_account_id' => $page->id, 'external_id' => 'l1', 'form_name' => 'Contact form', 'ad_name' => 'Lead ad',
+            'fields' => ['full_name' => 'Rita K', 'phone_number' => '+9611'], 'submitted_at' => now()->subDay()]);
+
+        $ads = SocialAccount::create(['company_id' => $this->company->id, 'platform' => 'ads', 'external_id' => 'act_1', 'name' => 'Acme ads', 'last_synced_at' => now(),
+            'meta' => ['currency' => 'USD', 'amount_spent' => 1234.56, 'balance' => 5, 'spend_cap' => null, 'account_status' => 1, 'last_fetch_since' => now()->subDays(30)->toDateString()]]);
+        SocialAd::create(['social_account_id' => $ads->id, 'external_id' => 'a1', 'name' => 'Lead ad', 'status' => 'ACTIVE', 'effective_status' => 'ACTIVE',
+            'campaign_name' => 'Leads Q4', 'objective' => 'OUTCOME_LEADS', 'spend' => 100.5, 'impressions' => 10000, 'reach' => 4000, 'clicks' => 200,
+            'budget' => 50, 'budget_period' => 'daily', 'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP', 'started_at' => now()->subDays(10),
+            'setup' => ['campaign_id' => 'c1', 'budget_level' => 'campaign', 'targeting' => ['People' => 'Women, 25–45', 'Places' => 'Lebanon']],
+            'creative' => ['text' => 'Get 20% off', 'headline' => 'Sale', 'button' => 'SIGN_UP'],
+            'stats' => ['leads' => 12, 'link_clicks' => 150, 'video_plays' => 800, 'thruplays' => 300, 'quality_ranking' => 'ABOVE_AVERAGE']]);
+        SocialAdDailyStat::create(['social_account_id' => $ads->id, 'date' => $day, 'spend' => 50, 'impressions' => 5000, 'reach' => 2000, 'clicks' => 100, 'stats' => ['leads' => 6]]);
+
+        SocialAd::where('social_account_id', $google->id)->update(['budget' => 25, 'budget_period' => 'daily', 'bid_strategy' => 'MAXIMIZE_CONVERSIONS',
+            'stats' => json_encode(['impression_share' => 65.4, 'lost_to_budget' => 10, 'lost_to_rank' => 24.6, 'calls' => 3, 'calls_answered' => 1])]);
+        SocialAdBreakdown::create(['social_account_id' => $google->id, 'ad_external_id' => '1', 'breakdown' => 'keyword', 'segment' => 'acme shoes|901',
+            'spend' => 30, 'impressions' => 900, 'clicks' => 40, 'conversions' => 2, 'extra' => ['match_type' => 'PHRASE', 'quality_score' => 8]]);
+
+        SocialBalance::create(['social_account_id' => $bsb->id, 'sms' => 1260, 'wp' => 31, 'checked_at' => now()->subHours(5)]);
+        SocialBalance::create(['social_account_id' => $bsb->id, 'sms' => 1250.5, 'wp' => 30, 'checked_at' => now()->subHours(2)]);
+
+        return compact('page', 'google', 'bsb', 'ig', 'ads');
+    }
+
+    public function test_new_analytics_show_on_every_tab(): void
+    {
+        ['ig' => $ig] = $this->seedNewAnalytics();
+        $page = Livewire::actingAs($this->user)->test(SocialMediaView::class);
+
+        // Overview: profile activity, contact taps, who was reached, stories.
+        $page->assertSee('Profile activity')
+            ->assertSee('Profile views')
+            ->assertSee('Unfollows')
+            ->assertSee('Net +3 followers')
+            ->assertSee('Contact buttons tapped')
+            ->assertSee('Directions')
+            ->assertSee('Who Instagram reached')
+            ->assertSee('70%')
+            ->assertSee('Video watch time');
+
+        // Posts: stories apart, trial reels on their own.
+        $page->call('setTab', 'posts')
+            ->assertSee('Feed post here')->assertSee('Trial reel here')->assertDontSee('Story here')
+            ->call('setPostType', 'trial')->assertSee('Trial reel here')->assertDontSee('Feed post here')
+            ->call('setPostType', 'stories')->assertSee('Story here')->assertDontSee('Trial reel here');
+
+        $reel = SocialPost::where('external_id', 'm2')->first();
+        $page->call('openPostDetail', $reel->id)
+            ->assertSee('Average watch time')->assertSee('1 m 05 s')
+            ->call('toggleTrial', $reel->id)
+            ->assertSee('Mark as trial reel');
+        $this->assertFalse($reel->fresh()->is_trial_reel);
+        $this->assertFalse($reel->fresh()->trial_override);
+        $page->call('toggleTrial', $reel->id);
+        $this->assertNull($reel->fresh()->trial_override); // back to the automatic guess
+        $page->call('closePost');
+
+        $page->call('setTab', 'audience')->assertSee('When followers are online')->assertSee('09:00, 20:00');
+
+        // Listening: mentions, competitors next to us, hashtags.
+        $page->call('setTab', 'listening')
+            ->assertSee('Tagged and mentioned')->assertSee('@happyfan')
+            ->assertSee('Rival Shop')->assertSee('1,200')->assertSee('Rival big sale')
+            ->assertSee('#summer')
+            ->call('toggleHashtag', $ig->hashtags()->first()->id)->assertSee('Summer top post');
+
+        // Meta ads: account, results, campaigns, leads, ad details.
+        $page->call('setTab', 'ads')->call('setAdPlatform', 'meta')
+            ->assertSee('Amount spent')->assertSee('1,234.56')
+            ->assertSee('ThruPlays')
+            ->assertSee('Leads Q4')->assertSee('Highest volume')
+            ->assertSee('USD 8.38 each') // 100.50 / 12 leads
+            ->assertSee('Lead form entries')->assertSee('Rita K')
+            ->call('setMetaTrend', 'stats.leads')->assertSee('Leads per day')
+            ->call('openAdDetail', SocialAd::where('external_id', 'a1')->value('id'))
+            ->assertSee('Women, 25–45')->assertSee('Get 20% off')->assertSee('Quality: Above average')
+            ->call('closeAd');
+
+        // Google: budget, bidding, competition, calls, keywords with Quality Score.
+        $page->call('setAdPlatform', 'google')
+            ->assertSee('25.00 / day')->assertSee('Maximize conversions')
+            ->assertSee('Search competition')->assertSee('65%')
+            ->assertSee('Calls from ads')
+            ->call('setBreakdown', 'keyword')
+            ->assertSee('acme shoes')->assertSee('Phrase')->assertSee('8/10');
+
+        // BSB: credit used.
+        $page->call('setTab', 'sms')->assertSee('Credit used per day')->assertSee('9.50');
+    }
+
+    public function test_competitors_and_hashtags_can_be_added_and_removed(): void
+    {
+        $this->company->update(['meta_app_id' => '123', 'meta_app_secret' => 'app-secret']);
+        ['ig' => $ig] = $this->seedNewAnalytics();
+        Http::fake(fn ($r) => str_contains(urldecode($r->url()), 'business_discovery.username(newrival)')
+            ? Http::response(['business_discovery' => ['username' => 'newrival', 'followers_count' => 77, 'media_count' => 5, 'media' => ['data' => []]]])
+            : Http::response(['error' => ['message' => 'Instagram Public Content Access is required', 'code' => 10]], 400));
+
+        $page = Livewire::actingAs($this->user)->test(SocialMediaView::class)->call('setTab', 'listening')
+            ->set('competitorName', 'not a name!')->call('addCompetitor')->assertHasErrors(['competitorName'])
+            ->set('competitorName', 'https://www.instagram.com/NewRival/')->call('addCompetitor')->assertHasNoErrors()
+            ->assertSee('77');
+        $this->assertSame(77, $ig->competitors()->where('username', 'newrival')->value('followers'));
+
+        // A hashtag Meta refuses keeps the reason.
+        $page->set('hashtagName', '#Summer Sale')->call('addHashtag')->assertHasNoErrors();
+        $tag = $ig->hashtags()->where('name', 'summersale')->first();
+        $this->assertStringContainsString('Public Content Access', $tag->error);
+
+        // Instagram's limit of 30 hashtags.
+        foreach (range(1, SocialHashtag::WEEKLY_LIMIT - 2) as $i) {
+            $ig->hashtags()->create(['name' => "tag$i"]);
+        }
+        $page->set('hashtagName', 'onemore')->call('addHashtag')->assertHasErrors(['hashtagName']);
+
+        $page->call('removeHashtag', $tag->id)->call('removeCompetitor', $ig->competitors()->where('username', 'newrival')->value('id'));
+        $this->assertFalse($ig->competitors()->where('username', 'newrival')->exists());
+        $this->assertFalse($ig->hashtags()->where('name', 'summersale')->exists());
     }
 }

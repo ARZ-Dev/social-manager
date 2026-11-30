@@ -223,6 +223,46 @@
     </div>
 </div>
 
+{{-- Credit used per day, from the balance at each check --}}
+<div class="card mb-6">
+    <div class="card-header">
+        <div>
+            <h2 class="card-title">Credit used per day</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+                Drops in the balance between checks, last {{ $days }} days. Top-ups don't count.
+                @if($creditSince) Recorded since {{ \Illuminate\Support\Carbon::parse($creditSince)->format('j M Y') }}. @endif
+            </p>
+        </div>
+        <dl class="flex gap-6 text-right">
+            @foreach(['sms' => 'SMS', 'wp' => 'WhatsApp'] as $route => $label)
+                <div>
+                    <dt class="text-xs text-slate-500 dark:text-slate-400">{{ $label }} used</dt>
+                    <dd class="font-semibold tabular-nums text-slate-900 dark:text-white">{{ number_format($creditUsed[$route], 2) }}</dd>
+                    <dd class="text-xs text-slate-500 dark:text-slate-400" title="Credit used ÷ messages sent in the period">
+                        {{ $creditPerMessage[$route] !== null ? '≈ ' . rtrim(rtrim(number_format($creditPerMessage[$route], 3), '0'), '.') . ' per message' : '' }}
+                    </dd>
+                </div>
+            @endforeach
+        </dl>
+    </div>
+    <div class="card-body">
+        @if(!$creditSince)
+            <x-ui.empty icon="coin" title="No balance history yet" compact>
+                Each check now keeps the balance when it changes. Credit used shows from the next checks on.
+            </x-ui.empty>
+        @elseif($creditUsed['sms'] + $creditUsed['wp'] == 0)
+            <x-ui.empty icon="coin" title="No credit used in this period" compact>The balance didn't go down between checks.</x-ui.empty>
+        @else
+            <div wire:ignore wire:key="credit-{{ md5(json_encode($creditTrend)) }}" x-data="trendChart(@js($creditTrend))">
+                <div x-ref="canvas" class="h-[260px]" role="img" aria-label="Credit used per day, SMS and WhatsApp"></div>
+            </div>
+        @endif
+        <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
+            BSB's API doesn't give the text, sender name, campaign or price of each sent message, so the cost per message is an average: credit used ÷ messages seen.
+        </p>
+    </div>
+</div>
+
 {{-- All messages --}}
 <div class="card overflow-hidden">
     <div class="card-header flex-wrap">

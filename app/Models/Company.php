@@ -25,7 +25,21 @@ class Company extends Model
             'meta_app_secret' => 'encrypted',
             'google_ads_developer_token' => 'encrypted',
             'google_ads_client_secret' => 'encrypted',
+            'meta_webhook_last_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The URL the company's Meta app posts Instagram mentions to (created on
+     * first use). Its key is also the verify token Meta asks for.
+     */
+    public function metaWebhookUrl(): string
+    {
+        if (!$this->meta_webhook_key) {
+            $this->forceFill(['meta_webhook_key' => \Illuminate\Support\Str::random(40)])->save();
+        }
+
+        return route('webhooks.meta', $this->meta_webhook_key);
     }
 
     /** True when the company has entered its own Meta app ID and secret. */

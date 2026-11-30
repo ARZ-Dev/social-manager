@@ -14,7 +14,7 @@ class SocialAdBreakdown extends Model
 
     protected function casts(): array
     {
-        return ['spend' => 'decimal:2', 'conversions' => 'decimal:2'];
+        return ['spend' => 'decimal:2', 'conversions' => 'decimal:2', 'conversion_value' => 'decimal:2', 'extra' => 'array'];
     }
 
     public function account(): BelongsTo
@@ -29,6 +29,12 @@ class SocialAdBreakdown extends Model
     {
         // Meta and Google share 'country' and 'device'; the others are their own.
         $dims = explode(',', config("meta.ad_breakdowns.$breakdown") ?? config("google_ads.breakdowns.$breakdown", ''));
+        if ($dims === ['named']) {
+            return \Illuminate\Support\Str::beforeLast($segment, '|') ?: $segment; // "Brand ads|1234" → "Brand ads"
+        }
+        if (count($dims) === 1) {
+            return SocialDemographic::label($dims[0], $segment); // search terms and URLs may hold a "|"
+        }
         $values = explode('|', $segment);
 
         return collect($values)

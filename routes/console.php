@@ -13,3 +13,8 @@ Artisan::command('inspire', function () {
 Schedule::command('bsb:poll')
     ->cron('*/' . max(1, min(59, (int) config('bsb.poll_minutes'))) . ' * * * *')
     ->withoutOverlapping(30);
+
+// Stories (and their numbers) disappear 24 hours after they're posted: read them every hour.
+Schedule::command('social:stories')
+    ->cron('0 */' . max(1, min(23, intdiv((int) config('meta.stories_every_minutes'), 60) ?: 1)) . ' * * *')
+    ->withoutOverlapping(60);

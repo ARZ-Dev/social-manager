@@ -17,7 +17,13 @@ class SyncProgress
     public const LABELS = [
         'profile' => 'Profile',
         'posts' => 'Posts and comments',
+        'reels' => 'Reels',
+        'stories' => 'Stories',
         'insights' => 'Daily insights',
+        'totals' => 'Profile activity',
+        'listening' => 'Mentions, competitors and hashtags',
+        'leads' => 'Lead form entries',
+        'account' => 'Account',
         'audience' => 'Audience',
         'messages' => 'Messages',
         'ads' => 'Ads',

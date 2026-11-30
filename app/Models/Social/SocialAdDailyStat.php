@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * One ad account's whole results for one day (Google Ads).
+ * One ad account's whole results for one day (Google Ads and Meta).
  */
 class SocialAdDailyStat extends Model
 {
@@ -19,6 +19,7 @@ class SocialAdDailyStat extends Model
             'spend' => 'decimal:2',
             'conversions' => 'decimal:2',
             'conversion_value' => 'decimal:2',
+            'stats' => 'array',
         ];
     }
 

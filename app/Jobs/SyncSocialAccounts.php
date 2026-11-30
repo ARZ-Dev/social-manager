@@ -83,7 +83,7 @@ class SyncSocialAccounts
             $outcome = 'done';
 
             // Saved for the page's progress list (the service throttles the calls).
-            $onProgress = fn (int $percent, string $step) => $ours()->update(['sync_progress' => $percent, 'sync_step' => $step]);
+            $onProgress = fn (int $percent, string $step) => $ours()->update(['sync_progress' => $percent, 'sync_step' => mb_substr($step, 0, 30)]);
 
             try {
                 $result = self::serviceFor($account)->syncAccount($account, $since, fn () => !$stillOurs(), $onProgress);

@@ -106,6 +106,9 @@ class SocialMediaView extends Component
     public string $companySearch = '';
     public string $chatSearch = '';
     public string $chatFilter = ''; // Messages tab: '' | awaiting
+
+    #[Url(as: 'inbox')]
+    public string $chatAccount = ''; // Messages tab: one account's conversations ('' = all)
     public string $audienceMetric = 'follower_demographics';
     public string $breakdown = 'age_gender';
     public string $adSort = 'spend';
@@ -172,7 +175,7 @@ class SocialMediaView extends Component
 
         $this->company = Company::visibleTo(auth()->user())->findOrFail($id)->id;
         $this->reset('account', 'trendMetric', 'postSearch', 'chatSearch', 'companySearch', 'openPost', 'openConversation', 'breakdownAd',
-            'adPlatform', 'chatFilter', 'smsStatus', 'smsRoute', 'smsSearch', 'webhookAccount', 'webhookSecret', 'openAd', 'openHashtag', 'postType', 'mentionKind');
+            'adPlatform', 'chatFilter', 'smsStatus', 'smsRoute', 'smsSearch', 'webhookAccount', 'webhookSecret', 'openAd', 'openHashtag', 'postType', 'mentionKind', 'chatAccount');
         $this->syncing = $this->runningSync()->exists();
         $this->resetPage();
     }
@@ -183,7 +186,7 @@ class SocialMediaView extends Component
         abort_unless(auth()->user()->canAccessAllCompanies(), 403);
 
         $this->reset('company', 'account', 'trendMetric', 'postSearch', 'chatSearch', 'openPost', 'openConversation', 'breakdownAd', 'syncing',
-            'adPlatform', 'chatFilter', 'smsStatus', 'smsRoute', 'smsSearch', 'webhookAccount', 'webhookSecret', 'openAd', 'openHashtag', 'postType', 'mentionKind');
+            'adPlatform', 'chatFilter', 'smsStatus', 'smsRoute', 'smsSearch', 'webhookAccount', 'webhookSecret', 'openAd', 'openHashtag', 'postType', 'mentionKind', 'chatAccount');
         $this->tab = 'overview';
         $this->resetPage();
     }
@@ -301,6 +304,14 @@ class SocialMediaView extends Component
         $want = !$post->is_trial_reel;
         $guess = $post->is_shared_to_feed === false;
         $post->update(['trial_override' => $want === $guess ? null : $want]);
+    }
+
+    /** Messages tab: only one account's conversations ('' = every account). */
+    public function setChatAccount($id = '')
+    {
+        $this->chatAccount = $id !== '' && $id !== null ? (string) (int) $id : '';
+        $this->reset('openConversation');
+        $this->resetPage();
     }
 
     /** Messages tab: '' = all conversations, 'awaiting' = the customer is waiting for a reply. */
@@ -1358,6 +1369,9 @@ class SocialMediaView extends Component
 
         $socialAccounts = SocialAccount::whereIn('id', $socialIds)->orderedByPlatform()->orderBy('name')->get();
 
+        // The inbox can show one account's conversations; an account outside the scope shows them all.
+        $inboxIds = $this->chatAccount !== '' && $socialIds->contains((int) $this->chatAccount) ? collect([(int) $this->chatAccount]) : $socialIds;
+
         $chat = $this->openConversation
             ? SocialConversation::with(['account', 'messages' => fn ($q) => $q->orderBy('sent_at')])
                 ->whereIn('social_account_id', $socialIds)
@@ -1366,7 +1380,7 @@ class SocialMediaView extends Component
 
         return [
             'conversations' => SocialConversation::with('account')
-                ->whereIn('social_account_id', $socialIds)
+                ->whereIn('social_account_id', $inboxIds)
                 ->when($this->chatFilter === 'awaiting', fn ($q) => $q->whereKey($awaitingIds))
                 ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
                     ->where('participant_name', 'like', '%' . $term . '%')
@@ -1376,6 +1390,10 @@ class SocialMediaView extends Component
                 ->latest('last_message_at')
                 ->paginate(20),
             'chat' => $chat,
+            'inboxAccounts' => $socialAccounts,
+            'inboxCounts' => SocialConversation::whereIn('social_account_id', $socialIds)->selectRaw('social_account_id, COUNT(*) as n')->groupBy('social_account_id')->pluck('n', 'social_account_id'),
+            'inboxAccount' => $inboxIds->count() === 1 && $this->chatAccount !== '' ? $socialAccounts->firstWhere('id', $inboxIds->first()) : null,
+            'inboxAwaiting' => count(array_filter($awaitingIds, fn ($id) => $inboxIds->contains((int) ($accountOf[$id] ?? 0)))),
             'chatDays' => $chat ? $chat->messages->groupBy(fn ($m) => $m->sent_at?->toDateString() ?? '') : collect(),
             'responseStats' => $stats,
             'responseSummary' => ResponseTimes::summary($stats),

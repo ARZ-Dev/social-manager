@@ -93,6 +93,7 @@ const PLATFORM_COLORS = {
     facebook: ['#1877F2', '#0B5FCC', '#5B9BF5'],
     instagram: ['#E1306C', '#A1338F', '#F77737'],
     google_ads: ['#34A853', '#188038', '#81C995'],
+    ads: ['#F59E0B', '#D97706', '#FBBF24'],
 };
 
 function chartTheme() {

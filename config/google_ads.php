@@ -17,13 +17,24 @@ return [
     // Read-only access to Google Ads reports. (Google has no narrower scope.)
     'scopes' => ['https://www.googleapis.com/auth/adwords'],
 
-    // Audience splits shown in the Ads tab (name => dimension, see SocialAdBreakdown::label()).
+    // Splits shown in the Ads tab, in menu order (name => dimension, see
+    // SocialAdBreakdown::label(); 'named' segments end in "|<id>").
     'breakdowns' => [
         'age' => 'age',
         'gender' => 'gender',
         'country' => 'country',
+        'region' => 'region',
+        'city' => 'city',
         'device' => 'device_platform',
         'network' => 'network',
+        'hour' => 'hour',
+        'day_of_week' => 'day_of_week',
+        'ad_group' => 'named',
+        'ad' => 'named',
+        'keyword' => 'named',
+        'search_term' => 'text',
+        'conversion_action' => 'text',
+        'landing_page' => 'text',
     ],
 
     // Client accounts listed under a manager account when connecting: how many levels down.

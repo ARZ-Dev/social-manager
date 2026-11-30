@@ -53,6 +53,87 @@
     @endforeach
 </div>
 
+{{-- Profile activity: what people did on the profiles in the period --}}
+@php
+    $activityCards = [
+        'profile_views' => ['Profile views', 'eye', 'Facebook Page and Instagram profile visits'],
+        'website_clicks' => ['Website taps', 'link', 'Taps on the link in the profile'],
+        'contact_taps' => ['Contact button taps', 'phone', 'Call, email, directions and text buttons'],
+        'follows' => ['New followers', 'user-plus', 'People who started following'],
+        'unfollows' => ['Unfollows', 'user-minus', 'People who stopped following'],
+        'video_views' => ['Video views', 'player-play', 'Facebook videos played 3 seconds or more'],
+        'video_time' => ['Video watch time', 'clock', 'Minutes of Facebook video watched'],
+    ];
+    $buttonNames = ['call' => 'Call', 'email' => 'Email', 'direction' => 'Directions', 'text' => 'Text', 'book_now' => 'Book now', 'instant_experience' => 'Instant experience', 'undefined' => 'Other'];
+    $reachTotal = $reachSplit['followers'] + $reachSplit['others'];
+@endphp
+@if($activity || $contactTaps->isNotEmpty() || $reachTotal || $storyStats)
+    <section class="mb-6" aria-label="Profile activity">
+        <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">Profile activity · last {{ $days }} days</h3>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            @foreach($activityCards as $key => [$label, $icon, $hint])
+                @continue(!isset($activity[$key]))
+                <div class="card p-4" title="{{ $hint }}">
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ $label }}</p>
+                        <x-icon :name="$icon" class="size-4 shrink-0 text-slate-300 dark:text-slate-600" />
+                    </div>
+                    <div class="mt-1.5 flex items-baseline gap-2">
+                        <p class="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">{{ $fmt(round($activity[$key]['value'])) }}</p>
+                        {{-- Fewer unfollows is good: a rise shows red. --}}
+                        <x-ui.delta :value="$activity[$key]['change']" :inverse="$key === 'unfollows'" />
+                    </div>
+                    @if($key === 'unfollows' && isset($activity['follows']))
+                        <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Net {{ ($n = round($activity['follows']['value'] - $activity['unfollows']['value'])) >= 0 ? '+' : '' }}{{ number_format($n) }} followers</p>
+                    @endif
+                </div>
+            @endforeach
+
+            @if($contactTaps->isNotEmpty())
+                <div class="card p-4">
+                    <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Contact buttons tapped</p>
+                    <ul class="mt-2 space-y-1">
+                        @foreach($contactTaps as $button => $n)
+                            <li class="flex justify-between text-sm">
+                                <span class="text-slate-600 dark:text-slate-300">{{ $buttonNames[$button] ?? \Illuminate\Support\Str::headline($button) }}</span>
+                                <span class="font-medium tabular-nums text-slate-900 dark:text-white">{{ number_format($n) }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+
+            @if($reachTotal)
+                @php $fShare = round($reachSplit['followers'] / $reachTotal * 100); @endphp
+                <div class="card p-4">
+                    <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Who Instagram reached</p>
+                    <div class="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" role="img" aria-label="{{ $fShare }}% followers, {{ 100 - $fShare }}% non-followers">
+                        <span class="bg-[#E1306C]" style="width: {{ $fShare }}%"></span>
+                        <span class="bg-[#F77737]" style="width: {{ 100 - $fShare }}%"></span>
+                    </div>
+                    <ul class="mt-2 space-y-1 text-sm">
+                        <li class="flex items-center justify-between"><span class="flex items-center gap-2"><span class="size-2.5 rounded-full bg-[#E1306C]"></span>Followers</span><span class="tabular-nums">{{ $fShare }}% <span class="text-xs text-slate-400">· {{ $fmt($reachSplit['followers']) }}</span></span></li>
+                        <li class="flex items-center justify-between"><span class="flex items-center gap-2"><span class="size-2.5 rounded-full bg-[#F77737]"></span>Non-followers</span><span class="tabular-nums">{{ 100 - $fShare }}% <span class="text-xs text-slate-400">· {{ $fmt($reachSplit['others']) }}</span></span></li>
+                    </ul>
+                </div>
+            @endif
+
+            @if($storyStats)
+                <button type="button" wire:click="openStories" class="card p-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Stories</p>
+                        <x-icon name="history" class="size-4 shrink-0 text-slate-300 dark:text-slate-600" />
+                    </div>
+                    <p class="mt-1.5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white">{{ number_format($storyStats['count']) }}</p>
+                    <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {{ $fmt($storyStats['reach']) }} reached · {{ number_format($storyStats['replies']) }} {{ str('reply')->plural($storyStats['replies']) }}
+                    </p>
+                </button>
+            @endif
+        </div>
+    </section>
+@endif
+
 <div class="grid gap-6 xl:grid-cols-3">
     {{-- Daily trend --}}
     <div class="card xl:col-span-2">

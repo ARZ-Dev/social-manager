@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Social\SocialAccount;
+use App\Models\Social\SocialBalance;
 use App\Models\Social\SocialBulkMessage;
 use App\Services\Bsb\BsbSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,6 +21,9 @@ class BsbSyncTest extends TestCase
 
     /** Today's WhatsApp list; empty = BSB's "No msgs sent today". */
     protected array $wpToday = [];
+
+    /** The balance BSB returns; tests change it between runs. */
+    protected array $balance = ['sms' => '1250.50', 'wp' => '30'];
 
     protected function account(): SocialAccount
     {
@@ -41,7 +45,7 @@ class BsbSyncTest extends TestCase
             $path = parse_url($request->url(), PHP_URL_PATH);
 
             return match (true) {
-                str_ends_with($path, '/getBalanceJson.php') => Http::response(['status' => 201, 'message' => 'Balance retrieved', 'smsbalance' => '1250.50', 'wpbalance' => '30']),
+                str_ends_with($path, '/getBalanceJson.php') => Http::response(['status' => 201, 'message' => 'Balance retrieved', 'smsbalance' => $this->balance['sms'], 'wpbalance' => $this->balance['wp']]),
                 str_ends_with($path, '/getMessageStatusJson.php') => ($body[0]['route'] ?? 'sms') === 'sms'
                     ? Http::response($this->smsToday)
                     : ($this->wpToday ? Http::response($this->wpToday) : Http::response('No msgs sent today')), // plain text answer
@@ -99,6 +103,31 @@ class BsbSyncTest extends TestCase
         $this->assertTrue($m->status_changed_at->gt($m->first_seen_at));
         $this->assertSame(0, $result['counts']['new messages']);
         $this->assertSame(1, $result['counts']['status updates']);
+    }
+
+    public function test_balance_changes_are_kept_and_drops_count_as_credit_used(): void
+    {
+        $this->travelTo(now()->setTime(12, 0)); // all checks on one day
+        $account = $this->account();
+        $this->fakeBsb();
+        $sync = fn () => app(BsbSyncService::class)->syncAccount($account->fresh()->load('company'));
+
+        $sync();
+        $this->travel(10)->minutes();
+        $sync(); // unchanged: not kept again
+        $this->balance = ['sms' => '1240.25', 'wp' => '28'];
+        $this->travel(10)->minutes();
+        $sync();
+        $this->balance = ['sms' => '1500', 'wp' => '27.5']; // SMS top-up
+        $this->travel(10)->minutes();
+        $sync();
+
+        $balances = SocialBalance::where('social_account_id', $account->id)->orderBy('checked_at')->orderBy('id')->get();
+        $this->assertCount(3, $balances);
+        $used = SocialBalance::usedPerDay($balances);
+        $this->assertCount(1, $used);
+        $this->assertEquals(10.25, round(current($used)['sms'], 2)); // the top-up doesn't count
+        $this->assertEquals(2.5, round(current($used)['wp'], 2));
     }
 
     public function test_whatsapp_read_counts_as_delivered_and_delivered_whatsapp_is_rechecked(): void

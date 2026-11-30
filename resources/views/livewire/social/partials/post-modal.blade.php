@@ -1,10 +1,21 @@
 @php
     $post = $postDetail;
     $labels = config('meta.post_metric_labels');
+    $times = config('meta.post_metric_times');
+    $isStory = $post->media_type === 'STORY';
+    // Watch times come in milliseconds: "1 m 05 s".
+    $duration = function ($ms) {
+        $s = (int) round($ms / 1000);
+        return $s >= 3600 ? floor($s / 3600) . ' h ' . sprintf('%02d', floor($s % 3600 / 60)) . ' m'
+            : ($s >= 60 ? floor($s / 60) . ' m ' . sprintf('%02d', $s % 60) . ' s' : $s . ' s');
+    };
     $metrics = collect($post->insights ?? [])
-        ->reject(fn ($v, $k) => $v === null || in_array($k, ['likes', 'comments', 'shares']))
-        ->mapWithKeys(fn ($v, $k) => [$labels[$k] ?? \Illuminate\Support\Str::headline($k) => $v]);
-    $rate = $post->reach ? round($post->engagement / $post->reach * 100, 1) : null;
+        ->reject(fn ($v, $k) => $v === null || in_array($k, $isStory ? ['reach', 'replies', 'shares'] : ['likes', 'comments', 'shares']))
+        ->mapWithKeys(fn ($v, $k) => [$labels[$k] ?? \Illuminate\Support\Str::headline($k) => in_array($k, $times, true) ? $duration((float) $v) : number_format((float) $v)]);
+    $rate = !$isStory && $post->reach ? round($post->engagement / $post->reach * 100, 1) : null;
+    $boxes = $isStory
+        ? [['Reach', $post->insights['reach'] ?? $post->insights['post_total_media_view_unique'] ?? 0], ['Replies', $post->insights['replies'] ?? 0], ['Shares', $post->insights['shares'] ?? 0]]
+        : [['Likes', $post->like_count], ['Comments', $post->comment_count], ['Shares', $post->shares_total]];
 @endphp
 
 <x-ui.modal close="closePost" size="5xl" title="Post details">
@@ -31,7 +42,7 @@
             </div>
 
             <dl class="mt-4 grid grid-cols-3 gap-2 text-center">
-                @foreach([['Likes', $post->like_count], ['Comments', $post->comment_count], ['Shares', $post->shares_total]] as [$label, $value])
+                @foreach($boxes as [$label, $value])
                     <div class="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
                         <dt class="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{{ $label }}</dt>
                         <dd class="mt-0.5 text-lg font-semibold tabular-nums text-slate-900 dark:text-white">{{ number_format($value) }}</dd>
@@ -44,7 +55,7 @@
                     @foreach($metrics as $label => $value)
                         <div class="flex justify-between px-3 py-2">
                             <dt class="text-slate-500 dark:text-slate-400">{{ $label }}</dt>
-                            <dd class="font-medium tabular-nums text-slate-900 dark:text-white">{{ number_format((float) $value) }}</dd>
+                            <dd class="font-medium tabular-nums text-slate-900 dark:text-white">{{ $value }}</dd>
                         </div>
                     @endforeach
                     @if($rate !== null)
@@ -54,6 +65,28 @@
                         </div>
                     @endif
                 </dl>
+            @endif
+
+            @if($post->can_be_trial)
+                <div @class(['mt-3 rounded-lg border p-3 text-sm', 'border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10' => $post->is_trial_reel, 'border-slate-200 dark:border-slate-800' => !$post->is_trial_reel])>
+                    <div class="flex items-center justify-between gap-3">
+                        <p class="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
+                            <x-icon name="flask" class="size-4" /> {{ $post->is_trial_reel ? 'Trial reel' : 'Regular reel' }}
+                        </p>
+                        @can('social-sync')
+                            <button type="button" class="link text-xs" wire:click="toggleTrial({{ $post->id }})">
+                                {{ $post->is_trial_reel ? 'Not a trial reel' : 'Mark as trial reel' }}
+                            </button>
+                        @endcan
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        @if($post->trial_override !== null)
+                            Marked by hand.
+                        @else
+                            Meta doesn't say which reels are trials: a reel Instagram doesn't share to followers' feed counts as one.
+                        @endif
+                    </p>
+                </div>
             @endif
 
             @if($post->permalink)

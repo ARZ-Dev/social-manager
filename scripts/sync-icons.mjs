@@ -21,6 +21,9 @@ const SAFELIST = [
     'brand-google', 'brand-meta', 'message-2', 'brand-whatsapp', 'device-mobile-message', 'send', 'checks', 'hourglass',
     'circle-x', 'target-arrow', 'coin', 'wallet', 'hand-click', 'heart', 'player-play', 'stopwatch', 'clock-pause',
     'message-circle-exclamation', 'clock-hour-4', 'message-circle', 'clock',
+    // Profile activity, stories, trial reels, Meta ad results, listening
+    'ear', 'link', 'phone', 'user-plus', 'user-minus', 'flask', 'history', 'forms', 'shopping-cart', 'shopping-cart-plus',
+    'browser', 'player-track-next', 'chart-arrows', 'chevron-down', 'chevron-right', 'at', 'hash', 'trophy',
 ];
 const SCAN = ['resources/views', 'app'];
 const SOURCE = 'node_modules/@tabler/icons/icons/outline';

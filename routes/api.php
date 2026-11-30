@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\BsbWebhookController;
+use App\Http\Controllers\MetaWebhookController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -12,3 +13,10 @@ use Illuminate\Support\Facades\Route;
 Route::post('/webhooks/bsb/{key}', BsbWebhookController::class)
     ->where('key', '[A-Za-z0-9]{20,64}')
     ->name('webhooks.bsb');
+
+// Meta (Instagram mentions): Meta checks the URL with a GET, then posts each mention. One URL per company.
+Route::get('/webhooks/meta/{key}', [MetaWebhookController::class, 'verify'])
+    ->where('key', '[A-Za-z0-9]{20,64}')
+    ->name('webhooks.meta');
+Route::post('/webhooks/meta/{key}', [MetaWebhookController::class, 'receive'])
+    ->where('key', '[A-Za-z0-9]{20,64}');

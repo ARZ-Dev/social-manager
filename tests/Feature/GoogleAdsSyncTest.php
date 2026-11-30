@@ -60,9 +60,50 @@ class GoogleAdsSyncTest extends TestCase
                 // syncAccount()
                 str_contains($q, 'FROM customer LIMIT 1') => $results([['customer' => ['descriptiveName' => 'Client Shop', 'currencyCode' => 'USD', 'timeZone' => 'Asia/Beirut']]]),
                 str_contains($q, "campaign.status != 'REMOVED'") => $results([
-                    ['campaign' => ['id' => '1', 'name' => 'Search - Brand', 'status' => 'ENABLED', 'servingStatus' => 'SERVING', 'advertisingChannelType' => 'SEARCH', 'startDateTime' => '2026-10-01 00:00:00']],
-                    ['campaign' => ['id' => '2', 'name' => 'Display - Paused', 'status' => 'PAUSED', 'advertisingChannelType' => 'DISPLAY']],
+                    ['campaign' => ['id' => '1', 'name' => 'Search - Brand', 'status' => 'ENABLED', 'servingStatus' => 'SERVING', 'advertisingChannelType' => 'SEARCH',
+                        'startDateTime' => '2026-10-01 00:00:00', 'endDateTime' => '2037-12-30 23:59:59', 'biddingStrategyType' => 'MAXIMIZE_CONVERSIONS'],
+                        'campaignBudget' => ['amountMicros' => '25000000', 'period' => 'DAILY']],
+                    ['campaign' => ['id' => '2', 'name' => 'Display - Paused', 'status' => 'PAUSED', 'advertisingChannelType' => 'DISPLAY', 'endDateTime' => '2026-12-31 23:59:59'],
+                        'campaignBudget' => ['amountMicros' => '1000000', 'totalAmountMicros' => '300000000', 'period' => 'CUSTOM_PERIOD']],
                 ]),
+
+                // Campaign details
+                str_contains($q, 'metrics.search_impression_share') => $results([
+                    ['campaign' => ['id' => '1'], 'metrics' => ['searchImpressionShare' => 0.6543, 'searchBudgetLostImpressionShare' => 0.1, 'searchRankLostImpressionShare' => 0.2457, 'searchTopImpressionShare' => 0.5, 'searchAbsoluteTopImpressionShare' => 0.2]],
+                ]),
+                str_contains($q, 'metrics.video_quartile_p25_rate') => $results([]),
+                str_contains($q, 'metrics.phone_calls') => $results([['campaign' => ['id' => '1'], 'metrics' => ['phoneCalls' => '3', 'phoneImpressions' => '40']]]),
+                str_contains($q, 'FROM call_view') => $results([
+                    ['campaign' => ['id' => '1'], 'callView' => ['callStatus' => 'RECEIVED', 'callDurationSeconds' => '90']],
+                    ['campaign' => ['id' => '1'], 'callView' => ['callStatus' => 'MISSED', 'callDurationSeconds' => '0']],
+                ]),
+
+                // New splits
+                str_contains($q, 'segments.geo_target_region') => $results([
+                    ['campaign' => ['id' => '1'], 'segments' => ['geoTargetRegion' => 'geoTargetConstants/9069517'], 'metrics' => ['costMicros' => '4000000', 'impressions' => '300']],
+                ]),
+                str_contains($q, 'segments.geo_target_city') => $results([]),
+                str_contains($q, 'geo_target_constant.canonical_name') => $results([
+                    ['geoTargetConstant' => ['id' => '9069517', 'name' => 'Beirut Governorate', 'canonicalName' => 'Beirut Governorate,Lebanon']],
+                ]),
+                str_contains($q, 'segments.hour') => $results([
+                    ['campaign' => ['id' => '1'], 'segments' => ['hour' => 9], 'metrics' => ['costMicros' => '2000000', 'impressions' => '100']],
+                    ['campaign' => ['id' => '1'], 'segments' => ['hour' => 21], 'metrics' => ['costMicros' => '1000000', 'impressions' => '50']],
+                ]),
+                str_contains($q, 'segments.day_of_week') => $results([['campaign' => ['id' => '1'], 'segments' => ['dayOfWeek' => 'MONDAY'], 'metrics' => ['impressions' => '70']]]),
+                str_contains($q, 'campaign.id, segments.date') => $results([
+                    ['campaign' => ['id' => '1'], 'segments' => ['date' => now()->subDay()->toDateString()], 'metrics' => ['costMicros' => '5000000', 'clicks' => '20']],
+                    ['campaign' => ['id' => '1'], 'segments' => ['date' => now()->toDateString()], 'metrics' => ['costMicros' => '7345678', 'clicks' => '30']],
+                ]),
+                str_contains($q, 'FROM ad_group WHERE') => $results([['campaign' => ['id' => '1'], 'adGroup' => ['id' => '55', 'name' => 'Brand terms'], 'metrics' => ['costMicros' => '12345678', 'clicks' => '50']]]),
+                str_contains($q, 'FROM ad_group_ad') => $results([['campaign' => ['id' => '1'], 'adGroup' => ['name' => 'Brand terms'],
+                    'adGroupAd' => ['ad' => ['id' => '777', 'type' => 'RESPONSIVE_SEARCH_AD', 'responsiveSearchAd' => ['headlines' => [['text' => 'Shop Acme today']]]]], 'metrics' => ['clicks' => '50']]]),
+                str_contains($q, 'FROM keyword_view') => $results([['campaign' => ['id' => '1'],
+                    'adGroupCriterion' => ['criterionId' => '901', 'keyword' => ['text' => 'acme shoes', 'matchType' => 'PHRASE'], 'qualityInfo' => ['qualityScore' => 8]], 'metrics' => ['clicks' => '40']]]),
+                str_contains($q, 'FROM search_term_view') => $results([['campaign' => ['id' => '1'], 'searchTermView' => ['searchTerm' => 'acme shoes sale'], 'metrics' => ['clicks' => '12']]]),
+                str_contains($q, 'segments.conversion_action_name') => $results([['campaign' => ['id' => '1'],
+                    'segments' => ['conversionActionName' => 'Website purchase', 'conversionActionCategory' => 'PURCHASE'], 'metrics' => ['conversions' => 2, 'conversionsValue' => 250.5]]]),
+                str_contains($q, 'FROM landing_page_view') => $results([['campaign' => ['id' => '1'], 'landingPageView' => ['unexpandedFinalUrl' => 'https://acme.test/shoes'], 'metrics' => ['clicks' => '33']]]),
                 str_contains($q, 'segments.device') => $results([
                     ['campaign' => ['id' => '1'], 'segments' => ['device' => 'MOBILE'], 'metrics' => ['costMicros' => '10000000', 'impressions' => '800', 'clicks' => '40', 'conversions' => 2]],
                     ['campaign' => ['id' => '1'], 'segments' => ['device' => 'DESKTOP'], 'metrics' => ['costMicros' => '2345678', 'impressions' => '200', 'clicks' => '10', 'conversions' => 0.5]],
@@ -167,6 +208,38 @@ class GoogleAdsSyncTest extends TestCase
         $this->assertSame(['LB', 'US'], $segments('country'));
         $this->assertSame(['desktop', 'mobile'], $segments('device'));
         $this->assertSame(['search'], $segments('network'));
+        $this->assertSame(['Beirut Governorate, Lebanon'], $segments('region'));
+        $this->assertSame(['9', '21'], $segments('hour'));
+        $this->assertSame(['monday'], $segments('day_of_week'));
+        $this->assertSame(['Brand terms|55'], $segments('ad_group'));
+        $this->assertSame('Brand terms', SocialAdBreakdown::label('ad_group', 'Brand terms|55'));
+        $this->assertSame(['Shop Acme today|777'], $segments('ad'));
+        $this->assertSame(['acme shoes sale'], $segments('search_term'));
+        $this->assertSame(['https://acme.test/shoes'], $segments('landing_page'));
+        $this->assertSame(2, count($segments('date')));
+        $keyword = SocialAdBreakdown::where('social_account_id', $account->id)->where('breakdown', 'keyword')->first();
+        $this->assertSame(['match_type' => 'PHRASE', 'quality_score' => 8], $keyword->extra);
+        $action = SocialAdBreakdown::where('social_account_id', $account->id)->where('breakdown', 'conversion_action')->first();
+        $this->assertSame('Website purchase', $action->segment);
+        $this->assertSame('250.50', $action->conversion_value);
+        $this->assertSame('PURCHASE', $action->extra['category']);
+
+        // Budget, bidding and end date; impression share and calls.
+        $this->assertSame('25.00', $ads['1']->budget);
+        $this->assertSame('daily', $ads['1']->budget_period);
+        $this->assertSame('MAXIMIZE_CONVERSIONS', $ads['1']->bid_strategy);
+        $this->assertNull($ads['1']->ended_at); // Google's "no end date"
+        $this->assertSame('300.00', $ads['2']->budget);
+        $this->assertSame('lifetime', $ads['2']->budget_period);
+        $this->assertNotNull($ads['2']->ended_at);
+        $stats = $ads['1']->fresh()->stats;
+        $this->assertEquals(65.43, $stats['impression_share']);
+        $this->assertEquals(24.57, $stats['lost_to_rank']);
+        $this->assertSame(3, $stats['calls']);
+        $this->assertSame(1, $stats['calls_answered']);
+        $this->assertSame(1, $stats['calls_missed']);
+        $this->assertSame(90, $stats['call_avg_seconds']);
+        $this->assertNull($ads['2']->fresh()->stats);
         $this->assertEquals(2.5, (float) SocialAdBreakdown::where('social_account_id', $account->id)->where('breakdown', 'device')->sum('conversions'));
 
         // Every report went through the manager account with the developer token.

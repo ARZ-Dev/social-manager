@@ -33,6 +33,7 @@ class Dashboard extends Component
         $weekPosts = $canSocial && $social->isNotEmpty()
             ? SocialPost::with('account')
                 ->whereIn('social_account_id', $social->pluck('id'))
+                ->notStories()
                 ->where('posted_at', '>=', now()->subDays(7))
                 ->get()
             : collect();

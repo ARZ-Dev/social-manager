@@ -38,6 +38,9 @@ class SocialDemographic extends Model
                 'maps' => 'Maps', 'google_tv' => 'Google TV', 'google_owned_channels' => 'Google channels',
             ][strtolower($segment)] ?? ucfirst(str_replace('_', ' ', strtolower($segment))),
             'publisher_platform', 'platform_position', 'device_platform' => ucfirst(str_replace('_', ' ', $segment)),
+            // Meta: "13:00:00 - 13:59:59"; Google and Instagram: "13".
+            'hour', 'hourly_stats_aggregated_by_advertiser_time_zone' => preg_match('/^(\d{1,2})/', $segment, $m) ? sprintf('%02d:00', $m[1]) : $segment,
+            'day_of_week' => ucfirst(strtolower($segment)),
             default => $segment,
         };
     }

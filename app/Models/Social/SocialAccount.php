@@ -81,6 +81,12 @@ class SocialAccount extends Model
             $account->adBreakdowns()->delete();
             $account->adDailyStats()->delete();
             $account->bulkMessages()->delete();
+            $account->balances()->delete();
+            $account->mentions()->delete();
+            $account->competitors()->delete();
+            SocialHashtagPost::whereIn('social_hashtag_id', $account->hashtags()->pluck('id'))->delete();
+            $account->hashtags()->delete();
+            $account->leads()->delete();
             Storage::disk('local')->deleteDirectory(SocialMessage::MEDIA_DIR . '/' . $account->id);
         });
     }
@@ -193,6 +199,31 @@ class SocialAccount extends Model
     public function bulkMessages(): HasMany
     {
         return $this->hasMany(SocialBulkMessage::class);
+    }
+
+    public function balances(): HasMany
+    {
+        return $this->hasMany(SocialBalance::class);
+    }
+
+    public function mentions(): HasMany
+    {
+        return $this->hasMany(SocialMention::class);
+    }
+
+    public function competitors(): HasMany
+    {
+        return $this->hasMany(SocialCompetitor::class);
+    }
+
+    public function hashtags(): HasMany
+    {
+        return $this->hasMany(SocialHashtag::class);
+    }
+
+    public function leads(): HasMany
+    {
+        return $this->hasMany(SocialLead::class);
     }
 
     /**

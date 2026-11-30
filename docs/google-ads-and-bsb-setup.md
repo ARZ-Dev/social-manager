@@ -32,9 +32,12 @@ steps under "How do I get the OAuth client and developer token?").
 | Performance | Cost, impressions, clicks, CTR, average cost per click |
 | Conversions | Conversions, conversion rate, cost per conversion, conversion value, return on spend |
 | Engagement | Interactions and interaction rate, engagements and engagement rate, video views |
-| Per day | Cost, clicks, impressions, conversions (chart) |
-| Audience | Results by age, gender, country, device and network, for all campaigns or one |
-| Campaigns | Each campaign's status, type and results |
+| Per day | Cost, clicks, impressions, conversions (chart), for the whole account or one campaign |
+| Splits | Results by age, gender, country, region, city, device, network, hour of day, day of week, ad group, ad, keyword (with match type and Quality Score), search term, landing page, and conversions by conversion action, for all campaigns or one |
+| Search competition | Search campaigns' impression share, share lost to budget and to ranking, top and very-top of page |
+| Video | Share of video impressions watched to 25 / 50 / 75 / 100% |
+| Calls | Calls from ads; answered, missed and average length (needs call reporting on in Google Ads) |
+| Campaigns | Each campaign's status, type, budget, bid strategy, end date and results |
 
 - Age and gender come from Search, Display and Video campaigns; Performance Max
   campaigns don't report them.
@@ -71,6 +74,11 @@ So the app keeps its own log:
 on the way / failed) with the delivery rate; the same per channel (SMS, WhatsApp); messages
 per day by status; recipients by country (from the number's calling code); and every
 message, searchable by number and filterable by channel and status.
+
+**Credit used per day**: each check keeps the balance when it changed. The drops between two
+balances are the credit used (top-ups don't count), shown per day for SMS and WhatsApp with
+the average credit per message (credit used ÷ messages seen). BSB's API gives no text, sender
+name, campaign or price for each sent message, so these can't be shown.
 
 "First seen" is when a check first saw a message: at most one check interval after it was
 sent while checks run.

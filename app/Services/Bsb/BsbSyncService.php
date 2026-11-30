@@ -3,6 +3,7 @@
 namespace App\Services\Bsb;
 
 use App\Models\Social\SocialAccount;
+use App\Models\Social\SocialBalance;
 use App\Models\Social\SocialBulkMessage;
 use App\Support\PhonePrefix;
 use Carbon\CarbonInterface;
@@ -50,6 +51,7 @@ class BsbSyncService extends \App\Services\Sync\BaseSyncService
         $this->attempt('balance', function () use (&$extra) {
             $balance = $this->bsb->balance();
             $extra = ['sms_balance' => $balance['sms'], 'wp_balance' => $balance['wp'], 'balance_at' => now()->toIso8601String()];
+            $this->recordBalance($balance);
         });
 
         $this->progress->start('messages');
@@ -71,6 +73,27 @@ class BsbSyncService extends \App\Services\Sync\BaseSyncService
         });
 
         return $this->finish($account, $counts, $extra);
+    }
+
+    /**
+     * Keep the balance when it changed since the last one kept: the drops
+     * between them are the credit used (see SocialBalance::usedPerDay()).
+     *
+     * @param array{sms: float, wp: float} $balance
+     */
+    protected function recordBalance(array $balance): void
+    {
+        $last = SocialBalance::where('social_account_id', $this->account->id)->latest('checked_at')->latest('id')->first();
+        if ($last && round((float) $last->sms, 2) === round($balance['sms'], 2) && round((float) $last->wp, 2) === round($balance['wp'], 2)) {
+            return;
+        }
+
+        SocialBalance::create([
+            'social_account_id' => $this->account->id,
+            'sms' => $balance['sms'],
+            'wp' => $balance['wp'],
+            'checked_at' => now(),
+        ]);
     }
 
     /**

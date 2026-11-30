@@ -33,6 +33,7 @@
                     'posts' => ['Posts', 'photo', $hasSocial],
                     'audience' => ['Audience', 'users-group', $hasSocial],
                     'messages' => ['Messages', 'messages', $hasSocial || $hasWhatsAppChats],
+                    'listening' => ['Listening', 'ear', $hasInstagram],
                     'ads' => ['Ads', 'speakerphone', $hasAds],
                     'sms' => ['SMS & WhatsApp', 'message-2', $hasBsb],
                 ];
@@ -56,13 +57,21 @@
             </div>
 
             <div wire:loading.class="opacity-50 pointer-events-none" class="transition-opacity"
-                wire:target="setTab,setAccount,setPostPlatform,clearPostFilters,setDays,setTrendMetric,setAudienceMetric,setBreakdown,toggleAdBreakdown,postSort,adSort,gotoPage,nextPage,previousPage,setAdPlatform,setGoogleTrend,setChatFilter,setSmsStatus,setSmsRoute">
+                wire:target="setTab,setAccount,setPostPlatform,clearPostFilters,setDays,setTrendMetric,setAudienceMetric,setBreakdown,toggleAdBreakdown,postSort,adSort,gotoPage,nextPage,previousPage,setAdPlatform,setGoogleTrend,setMetaTrend,setChatFilter,setSmsStatus,setSmsRoute,setPostType,setMentionKind,toggleHashtag">
                 @include('livewire.social.partials.' . $tab)
             </div>
         @endif
 
         @if($postDetail)
             @include('livewire.social.partials.post-modal')
+        @endif
+
+        @if($adDetail ?? null)
+            @include('livewire.social.partials.ad-modal')
+        @endif
+
+        @if($showMetaWebhook)
+            @include('livewire.social.partials.meta-webhook-modal')
         @endif
 
         @if($showFetch)

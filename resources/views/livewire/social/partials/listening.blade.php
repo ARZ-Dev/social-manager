@@ -33,8 +33,9 @@
                     </div>
                 @endif
                 @can('social-connect')
-                    <button type="button" class="btn btn-secondary btn-sm" wire:click="openMetaWebhook">
-                        <x-icon name="at" class="size-4" /> {{ $metaWebhookLastAt ? 'Mentions settings' : 'Set up @mentions' }}
+                    <button type="button" class="btn btn-secondary btn-sm" wire:click="openMetaWebhook" wire:loading.attr="disabled" wire:target="openMetaWebhook">
+                        <span wire:loading wire:target="openMetaWebhook" class="size-4 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600 dark:border-brand-500/30 dark:border-t-brand-300"></span>
+                        <x-icon name="at" class="size-4" wire:loading.remove wire:target="openMetaWebhook" /> {{ $metaWebhookLastAt ? 'Mentions settings' : 'Set up @mentions' }}
                     </button>
                 @endcan
             </div>
@@ -47,7 +48,7 @@
                 @endif
             </x-ui.empty>
         @else
-            <div class="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div class="grid gap-4 p-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" wire:loading.class="opacity-50" wire:target="setMentionKind">
                 @foreach($mentions as $m)
                     <article class="flex flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800" wire:key="men-{{ $m->id }}">
                         <a href="{{ $m->permalink }}" target="_blank" rel="noopener" @class(['relative block aspect-square bg-slate-100 dark:bg-slate-800', 'pointer-events-none' => !$m->permalink])>
@@ -88,11 +89,14 @@
                 <form wire:submit="addCompetitor" class="flex items-start gap-2">
                     <div>
                         <label for="competitor" class="sr-only">Instagram username</label>
-                        <input id="competitor" type="text" wire:model="competitorName" class="input w-56 py-1.5" placeholder="@username" autocomplete="off">
+                        <input id="competitor" type="text" wire:model="competitorName" wire:loading.attr="readonly" wire:target="addCompetitor" class="input w-56 py-1.5" placeholder="@username" autocomplete="off">
                         @error('competitorName')<p class="mt-1 max-w-56 text-xs text-red-600 dark:text-red-400">{{ $message }}</p>@enderror
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm" wire:loading.attr="disabled" wire:target="addCompetitor">
-                        <x-icon name="plus" class="size-4" /> Add
+                        <span wire:loading wire:target="addCompetitor" class="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                        <x-icon name="plus" class="size-4" wire:loading.remove wire:target="addCompetitor" />
+                        <span wire:loading.remove wire:target="addCompetitor">Add</span>
+                        <span wire:loading wire:target="addCompetitor">Adding…</span>
                     </button>
                 </form>
             @endif
@@ -208,11 +212,14 @@
                 <form wire:submit="addHashtag" class="flex items-start gap-2">
                     <div>
                         <label for="hashtag" class="sr-only">Hashtag</label>
-                        <input id="hashtag" type="text" wire:model="hashtagName" class="input w-56 py-1.5" placeholder="#hashtag" autocomplete="off">
+                        <input id="hashtag" type="text" wire:model="hashtagName" wire:loading.attr="readonly" wire:target="addHashtag" class="input w-56 py-1.5" placeholder="#hashtag" autocomplete="off">
                         @error('hashtagName')<p class="mt-1 max-w-56 text-xs text-red-600 dark:text-red-400">{{ $message }}</p>@enderror
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm" wire:loading.attr="disabled" wire:target="addHashtag">
-                        <x-icon name="plus" class="size-4" /> Track
+                        <span wire:loading wire:target="addHashtag" class="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                        <x-icon name="plus" class="size-4" wire:loading.remove wire:target="addHashtag" />
+                        <span wire:loading.remove wire:target="addHashtag">Track</span>
+                        <span wire:loading wire:target="addHashtag">Tracking…</span>
                     </button>
                 </form>
             @endif

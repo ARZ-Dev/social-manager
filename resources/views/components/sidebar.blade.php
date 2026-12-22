@@ -6,9 +6,12 @@
         ],
         'Workspace' => [
             ['route' => 'social', 'match' => 'social*', 'label' => 'Social Media', 'icon' => 'brand-instagram', 'can' => 'social-list'],
+            ['route' => 'assistant', 'match' => 'assistant*', 'label' => 'Assistant', 'icon' => 'sparkles', 'can' => ['ai-use', 'social-list']],
+            ['route' => 'reports', 'match' => 'reports*', 'label' => 'Weekly reports', 'icon' => 'file-text', 'can' => ['ai-use', 'social-list']],
             ['route' => 'companies', 'match' => 'companies*', 'label' => 'Companies', 'icon' => 'building', 'can' => 'company-list'],
         ],
         'Administration' => [
+            ['route' => 'ai-usage', 'match' => 'ai-usage*', 'label' => 'AI usage', 'icon' => 'coin', 'can' => 'ai-manage'],
             ['route' => 'users', 'match' => 'users*', 'label' => 'Users', 'icon' => 'users', 'can' => 'user-list'],
             ['route' => 'roles', 'match' => 'roles', 'label' => 'Roles', 'icon' => 'shield-lock', 'can' => 'role-list'],
             ['route' => 'permissions', 'match' => 'permissions', 'label' => 'Permissions', 'icon' => 'key', 'can' => 'permission-list'],

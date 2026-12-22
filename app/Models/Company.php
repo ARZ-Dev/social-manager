@@ -18,10 +18,13 @@ class Company extends Model
 
     protected $hidden = ['meta_app_secret', 'google_ads_developer_token', 'google_ads_client_secret'];
 
+    protected $attributes = ['ai_enabled' => true];
+
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'ai_enabled' => 'boolean',
             'meta_app_secret' => 'encrypted',
             'google_ads_developer_token' => 'encrypted',
             'google_ads_client_secret' => 'encrypted',

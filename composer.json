@@ -7,6 +7,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "anthropic-ai/sdk": "^1.24",
         "laravel/framework": "^11.31",
         "laravel/tinker": "^2.9",
         "livewire/livewire": "^3.5",
@@ -35,6 +36,11 @@
         }
     },
     "scripts": {
+        "check-answers": [
+            "Composer\\Config::disableProcessTimeout",
+            "@putenv ASSISTANT_LIVE=1",
+            "@php vendor/bin/phpunit --group live --testdox"
+        ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"

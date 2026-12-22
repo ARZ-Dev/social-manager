@@ -18,3 +18,17 @@ Schedule::command('bsb:poll')
 Schedule::command('social:stories')
     ->cron('0 */' . max(1, min(23, intdiv((int) config('meta.stories_every_minutes'), 60) ?: 1)) . ' * * *')
     ->withoutOverlapping(60);
+
+// Every account once a day. Hourly, so a server that was off at night catches up.
+if (config('fetch.auto')) {
+    Schedule::command('social:fetch')
+        ->cron('0 ' . config('fetch.hour') . '-23 * * *')
+        ->withoutOverlapping(360);
+}
+
+// Last week's report per company, on Mondays after that day's fetch. Hourly for the same reason.
+if (config('assistant.reports.auto')) {
+    Schedule::command('assistant:reports')
+        ->cron('30 ' . config('assistant.reports.hour') . '-23 * * 1')
+        ->withoutOverlapping(120);
+}

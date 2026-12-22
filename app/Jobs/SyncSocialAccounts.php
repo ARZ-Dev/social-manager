@@ -8,15 +8,17 @@ use App\Services\GoogleAds\GoogleAdsSyncService;
 use App\Services\Meta\MetaSyncService;
 use App\Services\Meta\SyncStopped;
 use App\Services\Sync\SyncsAccount;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 /**
  * Fetches data for a set of accounts (Meta, Google Ads, BSB), one after another, from $since until today.
  *
- * Dispatched with dispatchAfterResponse(), so it runs right after the page gets
+ * From the page it is dispatched with dispatchAfterResponse(), so it runs right after the page gets
  * its answer (no queue worker needed) and a long fetch can't hit the web
- * server's timeout.
+ * server's timeout. The daily fetch (social:fetch) runs it directly.
  *
  * Each account of the run carries the run's id (sync_run_id) and a state
  * (sync_state): queued → running → done / failed / stopped. The page lists
@@ -31,12 +33,31 @@ class SyncSocialAccounts
 
     public const ACTIVE = ['queued', 'running'];
 
+    /** Minutes without a heartbeat after which a fetch counts as dead. */
+    public const STALE_MINUTES = 10;
+
     /** @param int[] $accountIds */
     public function __construct(
         public array $accountIds,
         public string $runId,
         public string $since, // Y-m-d
     ) {
+    }
+
+    /** Mark the accounts as waiting for a new run. Returns the run's id. */
+    public static function queue(array $accountIds): string
+    {
+        $runId = (string) Str::uuid();
+        SocialAccount::whereKey($accountIds)->update(['sync_queued_at' => now(), 'sync_run_id' => $runId, 'sync_state' => 'queued', 'sync_progress' => null, 'sync_step' => null]);
+
+        return $runId;
+    }
+
+    /** A company's accounts waiting for or in the middle of a fetch. */
+    public static function running(int $companyId): Builder
+    {
+        return SocialAccount::where('company_id', $companyId)
+            ->where('sync_queued_at', '>', now()->subMinutes(self::STALE_MINUTES));
     }
 
     /** The service that fetches an account of this platform. */

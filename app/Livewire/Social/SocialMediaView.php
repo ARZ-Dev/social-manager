@@ -5,9 +5,6 @@ namespace App\Livewire\Social;
 use App\Jobs\SyncSocialAccounts;
 use App\Models\Company;
 use App\Models\Social\SocialAccount;
-use App\Models\Social\SocialAd;
-use App\Models\Social\SocialAdBreakdown;
-use App\Models\Social\SocialAdDailyStat;
 use App\Models\Social\SocialBalance;
 use App\Models\Social\SocialBulkMessage;
 use App\Models\Social\SocialCompetitor;
@@ -17,13 +14,16 @@ use App\Models\Social\SocialHashtag;
 use App\Models\Social\SocialInsight;
 use App\Models\Social\SocialLead;
 use App\Models\Social\SocialMention;
-use App\Models\Social\SocialMessage;
 use App\Models\Social\SocialPost;
+use App\Services\Analytics\AccountScope;
+use App\Services\Analytics\AdAnalytics;
+use App\Services\Analytics\MessageAnalytics;
+use App\Services\Analytics\OverviewAnalytics;
+use App\Services\Analytics\PostAnalytics;
 use App\Services\Bsb\BsbClient;
 use App\Services\Bsb\BsbException;
 use App\Services\Meta\MetaApiException;
 use App\Services\Meta\MetaSyncService;
-use App\Support\Num;
 use App\Support\ResponseTimes;
 use Carbon\CarbonPeriod;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -52,19 +52,16 @@ class SocialMediaView extends Component
     public const PERIOD_TABS = ['overview', 'messages', 'sms'];
 
     /** Google Ads daily chart: metric => label. */
-    public const GOOGLE_TREND_METRICS = ['spend' => 'Cost', 'clicks' => 'Clicks', 'impressions' => 'Impressions', 'conversions' => 'Conversions'];
+    public const GOOGLE_TREND_METRICS = AdAnalytics::GOOGLE_TREND_METRICS;
 
-    /** Meta ads daily chart: metric => label (stats.* are results kept per day). */
-    public const META_TREND_METRICS = [
-        'spend' => 'Spend', 'impressions' => 'Impressions', 'reach' => 'Reach', 'clicks' => 'Clicks',
-        'stats.link_clicks' => 'Link clicks', 'stats.messages' => 'Conversations', 'stats.leads' => 'Leads', 'stats.purchases' => 'Purchases',
-    ];
+    /** Meta ads daily chart: metric => label. */
+    public const META_TREND_METRICS = AdAnalytics::META_TREND_METRICS;
 
     /** Posts tab: what to show. '' = posts and reels (no stories). */
-    public const POST_TYPES = ['' => 'Posts & reels', 'reels' => 'Reels', 'trial' => 'Trial reels', 'stories' => 'Stories'];
+    public const POST_TYPES = PostAnalytics::TYPES;
 
     /** A fetch with no sign of life for this long is treated as dead (e.g. the server restarted). */
-    public const SYNC_STALE_MINUTES = 10;
+    public const SYNC_STALE_MINUTES = SyncSocialAccounts::STALE_MINUTES;
 
     #[Url]
     public $company = '';
@@ -625,9 +622,7 @@ class SocialMediaView extends Component
     /** Fetch these accounts in the background, right after this request answers. */
     protected function queueFetch(Collection $ids, Carbon $since): void
     {
-        $runId = (string) Str::uuid();
-
-        SocialAccount::whereKey($ids)->update(['sync_queued_at' => now(), 'sync_run_id' => $runId, 'sync_state' => 'queued', 'sync_progress' => null, 'sync_step' => null]);
+        $runId = SyncSocialAccounts::queue($ids->all());
         SyncSocialAccounts::dispatchAfterResponse($ids->all(), $runId, $since->toDateString());
 
         $this->syncing = true;
@@ -908,7 +903,7 @@ class SocialMediaView extends Component
 
     protected function accountsQuery()
     {
-        return SocialAccount::visibleTo(auth()->user())->where('company_id', $this->company ?: 0);
+        return AccountScope::query(auth()->user(), $this->company);
     }
 
     protected function companiesList(bool $search): Collection
@@ -936,10 +931,8 @@ class SocialMediaView extends Component
             ]);
         }
 
-        $accounts = $this->accountsQuery()
-            ->orderedByPlatform()
-            ->orderBy('name')
-            ->get();
+        $scope = AccountScope::for($viewer, $this->company, $this->account);
+        $accounts = $scope->all;
         $platforms = $accounts->pluck('platform')->unique();
         $hasSocial = $platforms->intersect(SocialAccount::SOCIAL)->isNotEmpty();
         $hasMetaAds = $platforms->contains(SocialAccount::ADS);
@@ -964,12 +957,9 @@ class SocialMediaView extends Component
             $this->syncBreakdownChoice();
         }
 
-        $scoped = $this->account ? $accounts->where('id', (int) $this->account)->values() : $accounts;
-        $socialIds = $scoped->whereIn('platform', SocialAccount::SOCIAL)->pluck('id');
-        $adIds = $scoped->where('platform', SocialAccount::ADS)->pluck('id');
-        $googleIds = $scoped->where('platform', SocialAccount::GOOGLE_ADS)->pluck('id');
+        $scoped = $scope->selected;
+        $socialIds = $scope->social()->pluck('id');
         $bsbIds = $scoped->where('platform', SocialAccount::BSB)->pluck('id');
-        $chatBsbIds = $scoped->filter(fn ($a) => $a->whatsAppChatsOn())->pluck('id');
         $hasMetaAccounts = $platforms->intersect(SocialAccount::META)->isNotEmpty();
 
         $data = [
@@ -1004,13 +994,13 @@ class SocialMediaView extends Component
 
         if ($accounts->isNotEmpty()) {
             $data += match ($this->tab) {
-                'overview' => $this->overviewData($scoped->whereIn('id', $socialIds)->values()),
-                'posts' => $this->postsData($scoped->whereIn('id', $socialIds)->values(), $accounts),
-                'audience' => $this->audienceData($scoped->whereIn('id', $socialIds)->values()),
+                'overview' => app(OverviewAnalytics::class)->summary($scope, $this->days, $this->trendMetric),
+                'posts' => $this->postsData($scope),
+                'audience' => $this->audienceData($scope->social()),
                 // Messenger, Instagram and the WhatsApp chats of BSB accounts that have them on
-                'messages' => $this->messagesData($socialIds->merge($chatBsbIds)),
+                'messages' => $this->messagesData($scope->messaging()->pluck('id')),
                 'listening' => $this->listeningData($company, $scoped->where('platform', SocialAccount::INSTAGRAM)->pluck('id')),
-                'ads' => $this->adPlatform === 'google' ? $this->googleAdsData($googleIds) : $this->adsData($adIds, $accounts),
+                'ads' => $this->adPlatform === 'google' ? $this->googleAdsData($scope) : $this->adsData($scope),
                 'sms' => $this->bulkData($bsbIds),
             };
 
@@ -1023,274 +1013,24 @@ class SocialMediaView extends Component
     }
 
     /**
-     * KPIs with change vs the previous period, a daily trend chart, top posts
-     * and a per-account comparison.
-     */
-    protected function overviewData(Collection $socialAccounts): array
-    {
-        $ids = $socialAccounts->pluck('id');
-        $catalog = config('meta.daily_metrics');
-        $today = now()->startOfDay();
-        $since = $today->copy()->subDays($this->days - 1);
-        $prevSince = $since->copy()->subDays($this->days);
-        // Compare with the previous period only if every account's data reaches back that far.
-        $comparable = $socialAccounts->isNotEmpty() && $socialAccounts->every(function ($a) use ($prevSince) {
-            $from = $a->meta['fetched_from']
-                ?? $a->last_synced_at?->copy()->subDays(config('meta.history_days'))->toDateString();
-            return $from && Carbon::parse($from)->lte($prevSince);
-        });
-
-        $insights = SocialInsight::whereIn('social_account_id', $ids)
-            ->where('date', '>=', $prevSince->toDateString())
-            ->get(['social_account_id', 'metric', 'date', 'value']);
-        [$current, $previous] = $insights->partition(fn ($i) => $i->date->gte($since));
-
-        $all = SocialPost::with('account')
-            ->whereIn('social_account_id', $ids)
-            ->where('posted_at', '>=', $prevSince)
-            ->get();
-        // Stories are counted on their own, not as posts.
-        [$stories, $posts] = $all->partition(fn ($p) => $p->media_type === SocialPost::STORY);
-        [$curPosts, $prevPosts] = $posts->partition(fn ($p) => $p->posted_at->gte($since));
-
-        $metricsWith = fn (string $kpi) => collect($catalog)->filter(fn ($m) => ($m['kpi'] ?? null) === $kpi)->keys();
-        // A metric's settings, also through wildcards ('profile_links_taps.*').
-        $settings = function (string $metric) use ($catalog): ?array {
-            if (isset($catalog[$metric])) {
-                return $catalog[$metric];
-            }
-            foreach ($catalog as $key => $cfg) {
-                if (str_ends_with($key, '.*') && str_starts_with($metric, substr($key, 0, -1))) {
-                    return $cfg;
-                }
-            }
-            return null;
-        };
-
-        // A KPI over a period: per account, its first metric with data; then summed.
-        $sumKpi = function (Collection $rows, string $kpi) use ($ids, $metricsWith, $catalog): ?float {
-            $total = null;
-            foreach ($ids as $id) {
-                foreach ($metricsWith($kpi) as $metric) {
-                    $r = $rows->where('social_account_id', $id)->where('metric', $metric);
-                    if ($r->isNotEmpty()) {
-                        $total = ($total ?? 0) + $r->sum('value') / ($catalog[$metric]['divide'] ?? 1);
-                        break;
-                    }
-                }
-            }
-            return $total;
-        };
-
-        // Reach: each account's first reach-type metric that has data.
-        $reachMetrics = $metricsWith('reach');
-        $reachFor = function (Collection $rows, int $accountId) use ($reachMetrics): ?int {
-            foreach ($reachMetrics as $metric) {
-                $r = $rows->where('social_account_id', $accountId)->where('metric', $metric);
-                if ($r->isNotEmpty()) {
-                    return (int) $r->sum('value');
-                }
-            }
-            return null;
-        };
-        $sumReach = function (Collection $rows) use ($ids, $reachFor): ?int {
-            $values = $ids->map(fn ($id) => $reachFor($rows, $id))->filter(fn ($v) => $v !== null);
-            return $values->isEmpty() ? null : (int) $values->sum();
-        };
-
-        // Follower growth: daily new followers (Instagram) or the change in the running total (Pages).
-        $gain = null;
-        foreach ($ids as $id) {
-            $value = null;
-            foreach ($metricsWith('new_followers') as $metric) {
-                $rows = $current->where('social_account_id', $id)->where('metric', $metric);
-                if ($rows->isNotEmpty()) {
-                    $value = (int) $rows->sum('value');
-                    break;
-                }
-            }
-            if ($value === null) {
-                foreach ($metricsWith('followers_total') as $metric) {
-                    $rows = $current->where('social_account_id', $id)->where('metric', $metric)->sortBy('date');
-                    $before = $previous->where('social_account_id', $id)->where('metric', $metric)->sortBy('date')->last();
-                    $base = $before ?? $rows->first();
-                    if ($rows->isNotEmpty() && $base && ($before || $rows->count() > 1)) {
-                        $value = (int) $rows->last()->value - (int) $base->value;
-                        break;
-                    }
-                }
-            }
-            if ($value !== null) {
-                $gain = ($gain ?? 0) + $value;
-            }
-        }
-
-        $engagement = fn (Collection $list) => (int) $list->sum(fn ($p) => $p->engagement);
-        $reach = $sumReach($current);
-
-        $kpis = [
-            'followers' => [
-                'value' => $socialAccounts->sum(fn ($a) => (int) ($a->meta['followers'] ?? 0)),
-                'gain' => $gain,
-            ],
-            'reach' => [
-                'value' => $reach,
-                'change' => $comparable ? Num::change($reach, $sumReach($previous)) : null,
-            ],
-            'engagement' => [
-                'value' => $engagement($curPosts),
-                'change' => $comparable ? Num::change($engagement($curPosts), $engagement($prevPosts)) : null,
-                'perPost' => $curPosts->count() ? (int) round($engagement($curPosts) / $curPosts->count()) : null,
-            ],
-            'posts' => [
-                'value' => $curPosts->count(),
-                'change' => $comparable ? Num::change($curPosts->count(), $prevPosts->count()) : null,
-            ],
-        ];
-
-        // Trend chart: metrics grouped by label, so Facebook and Instagram
-        // "Reach" share one chart with a line per account.
-        $groups = [];
-        $present = $current->pluck('metric')->unique();
-        $ordered = collect(array_keys($catalog))->filter(fn ($m) => $present->contains($m))
-            ->merge($present->diff(array_keys($catalog)));
-        foreach ($ordered as $metric) {
-            $cfg = $settings($metric) ?? [];
-            if (($cfg['chart'] ?? true) === false) {
-                continue; // shown in a card of its own
-            }
-            $label = $cfg['label'] ?? Str::headline($metric);
-            $key = Str::slug($label);
-            $groups[$key]['label'] = $label;
-            $groups[$key]['agg'] ??= $cfg['agg'] ?? 'sum';
-            $groups[$key]['metrics'][] = $metric;
-        }
-        $trendKey = isset($groups[$this->trendMetric]) ? $this->trendMetric : array_key_first($groups);
-
-        $dates = collect(CarbonPeriod::create($since, $today))->map(fn ($d) => $d->toDateString());
-        $series = [];
-        if ($trendKey) {
-            foreach ($socialAccounts as $acc) {
-                foreach ($groups[$trendKey]['metrics'] as $metric) {
-                    $rows = $current->where('social_account_id', $acc->id)->where('metric', $metric)
-                        ->keyBy(fn ($r) => $r->date->toDateString());
-                    if ($rows->isEmpty()) {
-                        continue;
-                    }
-                    $divide = $catalog[$metric]['divide'] ?? 1;
-                    $values = $dates->map(fn ($d) => isset($rows[$d]) ? ($divide > 1 ? round($rows[$d]->value / $divide, 1) : (int) $rows[$d]->value) : null);
-                    $series[] = [
-                        'name' => $acc->display_name,
-                        'platform' => $acc->platform,
-                        'data' => $values->all(),
-                        'summary' => $groups[$trendKey]['agg'] === 'last'
-                            ? $values->filter(fn ($v) => $v !== null)->last()
-                            : $values->sum(),
-                    ];
-                    break;
-                }
-            }
-        }
-
-        // Profile activity over the period, with the change vs the previous one.
-        $activity = [];
-        foreach (['profile_views', 'website_clicks', 'contact_taps', 'follows', 'unfollows', 'video_views', 'video_time'] as $kpi) {
-            $value = $sumKpi($current, $kpi);
-            if ($value !== null) {
-                $activity[$kpi] = ['value' => $value, 'change' => $comparable ? Num::change($value, $sumKpi($previous, $kpi)) : null];
-            }
-        }
-        $curStories = $stories->filter(fn ($p) => $p->posted_at->gte($since));
-
-        return [
-            'kpis' => $kpis,
-            'activity' => $activity,
-            // Contact button taps by button (call, email, directions...), and reach by followers vs not.
-            'contactTaps' => $current->filter(fn ($r) => str_starts_with($r->metric, 'profile_links_taps.'))
-                ->groupBy(fn ($r) => Str::after($r->metric, 'profile_links_taps.'))->map->sum('value')
-                ->filter()->sortDesc(),
-            'reachSplit' => [
-                'followers' => (int) $current->where('metric', 'reach.follower')->sum('value'),
-                'others' => (int) $current->where('metric', 'reach.non_follower')->sum('value'),
-            ],
-            'storyStats' => $curStories->isEmpty() ? null : [
-                'count' => $curStories->count(),
-                'reach' => (int) $curStories->sum(fn ($p) => $p->insights['reach'] ?? $p->insights['post_total_media_view_unique'] ?? 0),
-                'replies' => (int) $curStories->sum(fn ($p) => $p->insights['replies'] ?? 0),
-                'exits' => (int) $curStories->sum(fn ($p) => $p->insights['exits'] ?? 0),
-            ],
-            'trendGroups' => collect($groups)->map(fn ($g) => $g['label']),
-            'trendKey' => $trendKey,
-            'trend' => [
-                'label' => $trendKey ? $groups[$trendKey]['label'] : null,
-                'agg' => $trendKey ? $groups[$trendKey]['agg'] : 'sum',
-                'dates' => $dates->all(),
-                'series' => $series,
-            ],
-            'topPosts' => $curPosts->sortByDesc(fn ($p) => $p->engagement)->take(5)->values(),
-            'compare' => $socialAccounts->map(function ($acc) use ($curPosts, $current, $reachFor, $engagement) {
-                $own = $curPosts->where('social_account_id', $acc->id);
-                return [
-                    'account' => $acc,
-                    'followers' => $acc->meta['followers'] ?? null,
-                    'posts' => $own->count(),
-                    'engagement' => $engagement($own),
-                    'perPost' => $own->count() ? (int) round($engagement($own) / $own->count()) : null,
-                    'reach' => $reachFor($current, $acc->id),
-                ];
-            }),
-            'comparable' => $comparable,
-        ];
-    }
-
-    /**
      * Posts of the accounts in scope, optionally one platform only, with the
      * counts per platform and the accounts offered in the filter.
      */
-    protected function postsData(Collection $scopedSocial, Collection $allAccounts): array
+    protected function postsData(AccountScope $scope): array
     {
+        $posts = app(PostAnalytics::class);
         $term = trim($this->postSearch);
-        $search = fn ($q) => $q->when($term !== '', fn ($q) => $q->where('message', 'like', '%' . $term . '%'));
-        $ids = $scopedSocial
-            ->when($this->postPlatform, fn ($c) => $c->where('platform', $this->postPlatform))
-            ->pluck('id');
-
-        // Stories, reels, trial reels, or posts and reels (the default, no stories).
-        $ofType = fn (string $type) => fn ($q) => match ($type) {
-            'stories' => $q->stories(),
-            'reels' => $q->where('media_type', 'REELS'),
-            'trial' => $q->trialReels(),
-            default => $q->notStories(),
-        };
-        $query = SocialPost::with('account')->whereIn('social_account_id', $ids)->tap($search)->tap($ofType($this->postType));
-
-        match ($this->postSort) {
-            'engagement' => $query->orderByRaw('(like_count + comment_count + share_count) DESC'),
-            'comments' => $query->orderByDesc('comment_count'),
-            'oldest' => $query->oldest('posted_at'),
-            default => $query->latest('posted_at'),
-        };
-
-        // Matching posts per platform across all the company's accounts (search
-        // applied, account and platform filters not), so the switch always offers both.
-        $social = $allAccounts->whereIn('platform', [SocialAccount::FACEBOOK, SocialAccount::INSTAGRAM])->values();
-        $perAccount = SocialPost::whereIn('social_account_id', $social->pluck('id'))
-            ->tap($search)
-            ->tap($ofType($this->postType))
-            ->selectRaw('social_account_id, COUNT(*) as n')
-            ->groupBy('social_account_id')
-            ->pluck('n', 'social_account_id');
-        $platformCounts = $social->groupBy('platform')
-            ->map(fn ($list) => (int) $list->sum(fn ($a) => $perAccount[$a->id] ?? 0));
+        $accounts = $scope->social()->when($this->postPlatform, fn ($c) => $c->where('platform', $this->postPlatform));
+        $social = $scope->all->whereIn('platform', SocialAccount::SOCIAL)->values();
 
         return [
-            'posts' => $query->paginate(12),
-            'postTotal' => SocialPost::whereIn('social_account_id', $social->pluck('id'))->tap($ofType($this->postType))->count(),
+            'posts' => $posts->sorted($accounts, $this->postSort, $this->postType, $term)->paginate(12),
+            'postTotal' => $posts->query($social, $this->postType)->count(),
             // How many of each type the current account / platform filters hold.
-            'typeCounts' => collect(array_keys(self::POST_TYPES))->mapWithKeys(fn ($t) => [
-                $t => SocialPost::whereIn('social_account_id', $ids)->tap($search)->tap($ofType($t))->count(),
-            ]),
-            'platformCounts' => $platformCounts,
+            'typeCounts' => $posts->countsByType($accounts, $term),
+            // Matching posts per platform across all the company's accounts (search
+            // applied, account and platform filters not), so the switch always offers both.
+            'platformCounts' => $posts->countsByPlatform($social, $this->postType, $term),
             'postAccounts' => $social,
         ];
     }
@@ -1352,19 +1092,7 @@ class SocialMediaView extends Component
     protected function messagesData(Collection $socialIds): array
     {
         $term = trim($this->chatSearch);
-        $since = now()->startOfDay()->subDays($this->days - 1);
-
-        $messages = SocialMessage::query()
-            ->join('social_conversations', 'social_conversations.id', '=', 'social_messages.social_conversation_id')
-            ->whereIn('social_conversations.social_account_id', $socialIds)
-            ->where('social_messages.sent_at', '>=', $since)
-            // One-way chats (WhatsApp order confirmations, campaigns) have no response time to measure.
-            ->whereExists(fn ($q) => $q->selectRaw('1')->from('social_messages as customer')
-                ->whereColumn('customer.social_conversation_id', 'social_conversations.id')
-                ->where('customer.from_page', false))
-            ->get(['social_messages.social_conversation_id', 'social_messages.from_page', 'social_messages.sent_at', 'social_messages.status', 'social_messages.type', 'social_conversations.social_account_id']);
-        $stats = ResponseTimes::perConversation($messages, $since);
-        $accountOf = $messages->pluck('social_account_id', 'social_conversation_id');
+        ['conversations' => $stats, 'accountOf' => $accountOf] = app(MessageAnalytics::class)->responses($socialIds, $this->days);
         $awaitingIds = array_keys(array_filter($stats, fn ($c) => $c['awaitingSince'] !== null));
 
         $socialAccounts = SocialAccount::whereIn('id', $socialIds)->orderedByPlatform()->orderBy('name')->get();
@@ -1452,83 +1180,13 @@ class SocialMediaView extends Component
         return $rows->isEmpty() ? null : (int) $rows->where('metric', 'follower_count')->sum('value');
     }
 
-    /**
-     * Google Ads: totals and campaigns over the period of the last fetch, the
-     * account's results per day, and campaign results by audience segment.
-     */
-    protected function googleAdsData(Collection $ids): array
+    /** Google Ads: figures from AdAnalytics, and the campaign list. */
+    protected function googleAdsData(AccountScope $scope): array
     {
-        $adAccounts = SocialAccount::whereIn('id', $ids)->orderBy('name')->get();
-        $currencies = $adAccounts->pluck('meta.currency')->filter()->unique();
-        $since = $adAccounts->pluck('meta.last_fetch_since')->filter()->min();
+        $ads = app(AdAnalytics::class);
 
-        $campaigns = SocialAd::with('account')->whereIn('social_account_id', $ids);
-        match ($this->adSort) {
-            'newest' => $campaigns->latest('started_at'),
-            'clicks' => $campaigns->orderByDesc('clicks'),
-            'conversions' => $campaigns->orderByDesc('conversions'),
-            default => $campaigns->orderByDesc('spend'),
-        };
-
-        $breakdownAd = $this->breakdownAd ? SocialAd::whereIn('social_account_id', $ids)->find($this->breakdownAd) : null;
-        $rows = SocialAdBreakdown::whereIn('social_account_id', $ids)->where('breakdown', $this->breakdown);
-        if ($breakdownAd) {
-            $rows->where('social_account_id', $breakdownAd->social_account_id)->where('ad_external_id', $breakdownAd->external_id);
-        }
-        $extra = fn (string $key) => "MAX(JSON_UNQUOTE(JSON_EXTRACT(extra, '$.$key'))) as $key";
-        $rows->selectRaw('segment, SUM(spend) as spend, SUM(impressions) as impressions, SUM(clicks) as clicks, SUM(conversions) as conversions, '
-                . 'SUM(conversion_value) as conversion_value, ' . implode(', ', array_map($extra, ['quality_score', 'match_type', 'category', 'ad_group', 'type'])))
-            ->groupBy('segment');
-        match ($this->breakdown) {
-            'age' => $rows->orderBy('segment'),
-            'hour' => $rows->orderByRaw('CAST(segment AS UNSIGNED)'),
-            'day_of_week' => $rows->orderByRaw("FIELD(segment, 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')"),
-            'conversion_action' => $rows->orderByDesc('conversions'),
-            default => $rows->orderByDesc('spend')->orderByDesc('impressions'),
-        };
-
-        // Daily chart over the fetch period: one line per account, days without results count as 0.
-        // With a campaign picked, that campaign's own line.
-        $from = $since ? Carbon::parse($since) : now()->subDays(29);
-        $dates = collect(CarbonPeriod::create($from->startOfDay(), now()->startOfDay()))->map(fn ($d) => $d->toDateString());
-        $metric = $this->googleTrend;
-        if ($breakdownAd) {
-            $byDate = SocialAdBreakdown::where('social_account_id', $breakdownAd->social_account_id)->where('ad_external_id', $breakdownAd->external_id)
-                ->where('breakdown', 'date')->get()->keyBy('segment');
-            $values = $dates->map(fn ($d) => isset($byDate[$d]) ? round((float) $byDate[$d]->$metric, 2) : 0);
-            $series = collect($byDate->isEmpty() ? [] : [['name' => $breakdownAd->name, 'platform' => SocialAccount::GOOGLE_ADS, 'data' => $values->all(), 'summary' => round($values->sum(), 2)]]);
-        } else {
-            $daily = SocialAdDailyStat::whereIn('social_account_id', $ids)->where('date', '>=', $from->toDateString())->get();
-            $series = $adAccounts->map(function ($acc) use ($daily, $dates, $metric) {
-                $byDate = $daily->where('social_account_id', $acc->id)->keyBy(fn ($r) => $r->date->toDateString());
-                $values = $dates->map(fn ($d) => isset($byDate[$d]) ? round((float) $byDate[$d]->$metric, 2) : 0);
-                return ['name' => $acc->display_name, 'platform' => $acc->platform, 'data' => $values->all(), 'summary' => round($values->sum(), 2)];
-            })->filter(fn ($s) => $daily->isNotEmpty())->values();
-        }
-        $allCampaigns = SocialAd::whereIn('social_account_id', $ids)->get(['id', 'social_account_id', 'name', 'objective', 'stats', 'spend']);
-
-        return [
-            'gCampaigns' => $campaigns->paginate(15),
-            'gTotals' => SocialAd::whereIn('social_account_id', $ids)
-                ->selectRaw('SUM(spend) as spend, SUM(impressions) as impressions, SUM(clicks) as clicks, SUM(conversions) as conversions,'
-                    . " SUM(conversion_value) as conversion_value, SUM(interactions) as interactions, SUM(engagements) as engagements,"
-                    . " SUM(video_views) as video_views, COUNT(*) as total, SUM(status = 'ENABLED') as active")
-                ->first(),
-            'currency' => $currencies->count() === 1 ? $currencies->first() : null,
-            'mixedCurrency' => $currencies->count() > 1,
-            'adsSince' => $since,
-            'breakdownAdModel' => $breakdownAd,
-            'breakdownRows' => $rows->limit(in_array($this->breakdown, ['search_term', 'keyword'], true) ? 100 : 50)->get(),
-            // Search campaigns' impression share, video campaigns' quartiles, calls from ads.
-            'gCompetition' => $allCampaigns->filter(fn ($c) => isset($c->stats['impression_share']))->sortByDesc('spend')->values(),
-            'gVideo' => $allCampaigns->filter(fn ($c) => isset($c->stats['video_p25']))->sortByDesc('spend')->values(),
-            'gCalls' => $allCampaigns->filter(fn ($c) => !empty($c->stats['calls']) || !empty($c->stats['calls_answered']) || !empty($c->stats['calls_missed']))->sortByDesc(fn ($c) => $c->stats['calls'] ?? 0)->values(),
-            'gTrend' => [
-                'label' => self::GOOGLE_TREND_METRICS[$metric],
-                'agg' => 'sum',
-                'dates' => $dates->all(),
-                'series' => $series->all(),
-            ],
+        return $ads->google($scope, $this->googleTrend, $this->breakdown, $this->breakdownAd) + [
+            'gCampaigns' => $ads->googleCampaigns($scope, $this->adSort)->paginate(15),
         ];
     }
 
@@ -1631,114 +1289,30 @@ class SocialMediaView extends Component
         ];
     }
 
-    protected function adsData(Collection $adIds, Collection $allAccounts): array
+    /** Meta ads: figures from AdAnalytics, the ad list, the open ad and lead form entries. */
+    protected function adsData(AccountScope $scope): array
     {
-        $adAccounts = SocialAccount::whereIn('id', $adIds)->get();
-        $currencies = $adAccounts->pluck('meta.currency')->filter()->unique();
-        $since = $adAccounts->pluck('meta.last_fetch_since')->filter()->min();
-        $adList = SocialAd::whereIn('social_account_id', $adIds)->get();
-
-        // Results added up over every ad (stats are per ad). Average watch time is weighted by plays.
-        $sumStat = fn (string $key) => (float) $adList->sum(fn ($a) => (float) ($a->stats[$key] ?? 0));
-        $results = collect(['link_clicks', 'landing_page_views', 'leads', 'purchases', 'add_to_cart', 'messages', 'purchase_value',
-            'video_plays', 'thruplays', 'video_p25', 'video_p50', 'video_p75', 'video_p100'])->mapWithKeys(fn ($k) => [$k => $sumStat($k)]);
-        $plays = $adList->sum(fn ($a) => (float) ($a->stats['video_plays'] ?? 0));
-        $results['video_avg_time'] = $plays > 0 ? round($adList->sum(fn ($a) => (float) ($a->stats['video_avg_time'] ?? 0) * (float) ($a->stats['video_plays'] ?? 0)) / $plays, 1) : null;
-
-        // Campaigns: their ads grouped, with budget, bidding, end date and results.
-        $campaigns = $adList->groupBy(fn ($a) => $a->setup['campaign_id'] ?? $a->campaign_name ?? 'none')->map(function ($ads) {
-            $first = $ads->first();
-            $byCampaign = ($first->setup['budget_level'] ?? null) === 'campaign';
-            $budgets = $byCampaign ? collect([$first]) : $ads->filter(fn ($a) => $a->budget !== null)->unique(fn ($a) => $a->setup['adset_id'] ?? $a->id);
-            $main = $ads->map->mainResult()->filter();
-            $mainKey = $main->countBy('key')->sortDesc()->keys()->first();
-            return [
-                'name' => $first->campaign_name ?? '(no campaign)',
-                'objective' => $first->objective,
-                'account' => $first->social_account_id,
-                'budget' => $budgets->sum(fn ($a) => (float) $a->budget) ?: null,
-                'budget_period' => $budgets->pluck('budget_period')->filter()->unique()->count() === 1 ? $budgets->first()?->budget_period : null,
-                'budget_level' => $byCampaign ? 'campaign' : 'ad set',
-                'bid_strategies' => $ads->pluck('bid_strategy')->filter()->unique()->values(),
-                'ends' => $ads->pluck('ended_at')->filter()->max(),
-                'active' => $ads->contains(fn ($a) => strtoupper((string) $a->effective_status) === 'ACTIVE'),
-                'ads' => $ads->count(),
-                'spend' => (float) $ads->sum('spend'),
-                'result_key' => $mainKey,
-                'results' => $mainKey ? (int) $ads->sum(fn ($a) => $a->stats[$mainKey] ?? 0) : null,
-            ];
-        })->sortByDesc('spend')->values();
-
-        // Daily chart over the fetch period, one line per ad account.
-        $from = $since ? Carbon::parse($since) : now()->subDays(29);
-        $dates = collect(CarbonPeriod::create($from->copy()->startOfDay(), now()->startOfDay()))->map(fn ($d) => $d->toDateString());
-        $daily = SocialAdDailyStat::whereIn('social_account_id', $adIds)->where('date', '>=', $from->toDateString())->get();
-        $metric = $this->metaTrend;
-        $valueOf = fn ($row) => str_starts_with($metric, 'stats.') ? (float) ($row->stats[substr($metric, 6)] ?? 0) : (float) $row->$metric;
-        $series = $adAccounts->map(function ($acc) use ($daily, $dates, $valueOf) {
-            $byDate = $daily->where('social_account_id', $acc->id)->keyBy(fn ($r) => $r->date->toDateString());
-            $values = $dates->map(fn ($d) => isset($byDate[$d]) ? round($valueOf($byDate[$d]), 2) : 0);
-            return ['name' => $acc->display_name, 'platform' => $acc->platform, 'data' => $values->all(), 'summary' => round($values->sum(), 2)];
-        })->filter(fn ($s) => $daily->isNotEmpty())->values();
+        $ads = app(AdAnalytics::class);
+        $figures = $ads->meta($scope, $this->metaTrend, $this->breakdown, $this->breakdownAd);
+        $since = $figures['adsSince'];
 
         // Lead form entries of the company's Pages over the period.
-        $pageIds = $allAccounts->where('platform', SocialAccount::FACEBOOK)->pluck('id');
+        $pageIds = $scope->all->where('platform', SocialAccount::FACEBOOK)->pluck('id');
         $leads = SocialLead::with('account')->whereIn('social_account_id', $pageIds)
             ->when($since, fn ($q) => $q->where('submitted_at', '>=', $since))
             ->latest('submitted_at');
 
-        $adDetail = $this->openAd ? $adList->firstWhere('id', $this->openAd)?->load('account') : null;
+        $adDetail = $this->openAd ? $ads->metaAds($scope)->find($this->openAd) : null;
 
-        $ads = SocialAd::with('account')->whereIn('social_account_id', $adIds);
-        match ($this->adSort) {
-            'newest' => $ads->latest('started_at'),
-            'clicks' => $ads->orderByDesc('clicks'),
-            'reach' => $ads->orderByDesc('reach'),
-            default => $ads->orderByDesc('spend'),
-        };
-
-        $breakdownAd = $this->breakdownAd ? SocialAd::whereIn('social_account_id', $adIds)->find($this->breakdownAd) : null;
-        $rows = SocialAdBreakdown::whereIn('social_account_id', $adIds)->where('breakdown', $this->breakdown);
-        if ($breakdownAd) {
-            $rows->where('social_account_id', $breakdownAd->social_account_id)->where('ad_external_id', $breakdownAd->external_id);
-        }
-        $rows->selectRaw('segment, SUM(spend) as spend, SUM(impressions) as impressions, SUM(reach) as reach, SUM(clicks) as clicks')
-            ->groupBy('segment');
-        // Age & gender and hours read best in their own order; the others by spend.
-        match ($this->breakdown) {
-            'age_gender' => $rows->orderBy('segment'),
-            'hour' => $rows->orderBy('segment'),
-            default => $rows->orderByDesc('spend')->orderByDesc('impressions'),
-        };
-
-        return [
-            'ads' => $ads->paginate(15),
-            'adTotals' => SocialAd::whereIn('social_account_id', $adIds)
-                ->selectRaw("SUM(spend) as spend, SUM(impressions) as impressions, SUM(reach) as reach, SUM(clicks) as clicks, COUNT(*) as total, SUM(effective_status = 'ACTIVE') as active")
-                ->first(),
-            'adResults' => $results,
-            // Cost per result: the spend of the ads that got that result, divided by it.
-            'adCosts' => collect(array_keys(SocialAd::META_RESULTS))->mapWithKeys(function ($k) use ($adList, $results) {
-                $spent = (float) $adList->filter(fn ($a) => ($a->stats[$k] ?? 0) > 0)->sum('spend');
-                return [$k => $results[$k] > 0 && $spent > 0 ? round($spent / $results[$k], 2) : null];
-            }),
-            'purchaseSpend' => (float) $adList->filter(fn ($a) => ($a->stats['purchase_value'] ?? 0) > 0)->sum('spend'),
-            'adCampaigns' => $campaigns,
-            'adAccountsInfo' => $adAccounts,
-            'mTrend' => ['label' => self::META_TREND_METRICS[$metric], 'agg' => 'sum', 'dates' => $dates->all(), 'series' => $series->all()],
+        return $figures + [
+            'ads' => $ads->metaAds($scope, $this->adSort)->paginate(15),
             'leadsOn' => config('meta.leads') || (clone $leads)->exists(),
             'leadTotal' => (clone $leads)->count(),
             'leadList' => $leads->limit(50)->get(),
             'adDetail' => $adDetail,
             'adDetailPost' => $adDetail?->story_id
-                ? SocialPost::whereIn('social_account_id', $allAccounts->whereIn('platform', SocialAccount::SOCIAL)->pluck('id'))->where('external_id', $adDetail->story_id)->first()
+                ? SocialPost::whereIn('social_account_id', $scope->all->whereIn('platform', SocialAccount::SOCIAL)->pluck('id'))->where('external_id', $adDetail->story_id)->first()
                 : null,
-            'currency' => $currencies->count() === 1 ? $currencies->first() : null,
-            // Ad figures cover the period of the last fetch.
-            'adsSince' => $since,
-            'mixedCurrency' => $currencies->count() > 1,
-            'breakdownAdModel' => $breakdownAd,
-            'breakdownRows' => $rows->limit(50)->get(),
         ];
     }
 }

@@ -51,6 +51,12 @@ class PermissionSeeder extends Seeder
             'social-disconnect',
             'social-sync',
 
+            // AI Assistant and Weekly Reports Pages (also need social-list)
+            'ai-use',
+
+            // AI Usage Page (Super Admins also set limits there)
+            'ai-manage',
+
             // Contact Page
             'contact-list',
             'contact-delete',

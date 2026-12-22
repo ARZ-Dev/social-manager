@@ -11,6 +11,11 @@ use App\Livewire\Companies\CompanyView;
 use App\Livewire\Companies\CompanyForm;
 use App\Livewire\Social\SocialMediaView;
 use App\Livewire\Social\SocialConnectSelect;
+use App\Livewire\Assistant\AiUsage;
+use App\Livewire\Assistant\AssistantChat;
+use App\Livewire\Assistant\WeeklyReports;
+use App\Http\Controllers\AssistantAnswerController;
+use App\Http\Controllers\AssistantReportController;
 use App\Http\Controllers\SocialConnectController;
 use App\Http\Controllers\GoogleAdsConnectController;
 use App\Http\Controllers\SocialMessageMediaController;
@@ -58,6 +63,13 @@ Route::middleware(['auth'])->group(function () {
     // |--------------------------------------------------------------------------
     // |Social Media (Facebook, Instagram, Meta ads, Google Ads, BSB)
     // |--------------------------------------------------------------------------
+
+    Route::get('/assistant', AssistantChat::class)->name('assistant');
+    Route::post('/assistant/questions/{question}/answer', AssistantAnswerController::class)->name('assistant.answer');
+    Route::get('/reports', WeeklyReports::class)->name('reports');
+    Route::post('/reports/{report}/write', AssistantReportController::class)->name('reports.write');
+    Route::get('/ai-usage', AiUsage::class)->name('ai-usage');
+
 
     Route::group(['prefix' => 'social'], function () {
         Route::get('/', SocialMediaView::class)->name('social');

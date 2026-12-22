@@ -184,6 +184,32 @@
     .meter > span {
         @apply block h-full rounded-full bg-brand-500;
     }
+
+    /* The AI assistant's answers (HTML made from Markdown) */
+    .answer {
+        @apply space-y-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300;
+    }
+    .answer :is(h1, h2, h3, h4) {
+        @apply text-sm font-semibold;
+    }
+    .answer strong {
+        @apply font-semibold text-slate-900 dark:text-white;
+    }
+    .answer ul {
+        @apply list-disc space-y-1 pl-5;
+    }
+    .answer ol {
+        @apply list-decimal space-y-1 pl-5;
+    }
+    .answer table {
+        @apply block w-full overflow-x-auto text-left;
+    }
+    .answer :is(th, td) {
+        @apply border-b border-slate-200 py-1.5 pr-5 align-top tabular-nums dark:border-slate-700;
+    }
+    .answer th {
+        @apply font-semibold text-slate-900 dark:text-white;
+    }
 }
 
 @layer utilities {

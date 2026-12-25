@@ -40,4 +40,24 @@ trait WrittenByClaude
 
         return $claimed;
     }
+
+    /**
+     * Claim the row and do the work for this web request. The writers save their
+     * own errors; this catches a crash before they start (e.g. the SDK isn't
+     * installed), which would otherwise look like a very long answer.
+     */
+    public function workOn(\Closure $work): void
+    {
+        if (!$this->claim()) {
+            return;
+        }
+        @set_time_limit(0);
+        ignore_user_abort(true); // finish even if the page is closed
+        try {
+            $work();
+        } catch (\Throwable $e) {
+            report($e);
+            $this->update(['status' => 'failed', 'step' => null, 'error' => "The assistant couldn't start. Ask an administrator to check the app's log."]);
+        }
+    }
 }

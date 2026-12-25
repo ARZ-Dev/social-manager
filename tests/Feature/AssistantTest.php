@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Livewire\Assistant\AssistantChat;
 use App\Models\Assistant\AssistantConversation;
 use App\Models\Assistant\AssistantQuestion;
+use App\Models\Assistant\AssistantReport;
 use App\Models\Company;
 use App\Models\Social\SocialAccount;
 use App\Models\Social\SocialComment;
@@ -211,6 +212,22 @@ class AssistantTest extends TestCase
             $this->assertSame('failed', $q->status);
             $this->assertStringContainsString($expected, $q->error);
             $this->assertStringNotContainsString('internal detail', $q->error);
+        }
+    }
+
+    /** E.g. deployed without `composer install`: the page must say so instead of "Thinking" for minutes. */
+    public function test_a_crash_before_the_assistant_starts_is_shown(): void
+    {
+        $this->app->bind(\Anthropic\Client::class, fn () => throw new \Error('Class "Anthropic\Client" not found'));
+        $q = $this->question();
+        $report = AssistantReport::queue($this->acme, AssistantReport::lastWeek());
+
+        $this->actingAs($this->user)->post(route('assistant.answer', $q));
+        $this->post(route('reports.write', $report));
+
+        foreach ([$q->fresh(), $report->fresh()] as $row) {
+            $this->assertSame('failed', $row->status);
+            $this->assertStringContainsString("couldn't start", $row->error);
         }
     }
 

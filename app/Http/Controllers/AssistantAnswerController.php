@@ -22,11 +22,7 @@ class AssistantAnswerController extends Controller
         abort_unless(AssistantConversation::visibleTo($user)->whereKey($question->assistant_conversation_id)->exists(), 404);
 
         // Only one request gets to answer, however often the page calls.
-        if ($question->claim()) {
-            @set_time_limit(0);
-            ignore_user_abort(true); // finish even if the page is closed
-            app(Assistant::class)->answer($question);
-        }
+        $question->workOn(fn () => app(Assistant::class)->answer($question));
 
         return response()->noContent();
     }

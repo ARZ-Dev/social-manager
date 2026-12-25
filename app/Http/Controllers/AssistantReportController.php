@@ -16,11 +16,7 @@ class AssistantReportController extends Controller
         abort_unless($user->can('ai-use') && $user->can('social-list'), 403);
         abort_unless(AssistantReport::visibleTo($user)->whereKey($report->id)->exists(), 404);
 
-        if ($report->claim()) {
-            @set_time_limit(0);
-            ignore_user_abort(true); // finish even if the page is closed
-            app(WeeklyReport::class)->write($report);
-        }
+        $report->workOn(fn () => app(WeeklyReport::class)->write($report));
 
         return response()->noContent();
     }
